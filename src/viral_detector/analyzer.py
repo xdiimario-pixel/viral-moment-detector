@@ -12,6 +12,7 @@ import psutil
 from .config import DetectionConfig, DetectionMethod
 from .detectors import (
     HookDetector,
+    LLMJudgeDetector,
     NarrativeAnalysisDetector,
     TranscriptDetector,
     build_detectors,
@@ -29,6 +30,10 @@ logger = logging.getLogger(__name__)
 
 Events = dict[float, list[DetectionResult]]
 
+# Replaced by the AI judge when it is available
+KEYWORD_SPEECH = {DetectionMethod.ARGUMENT_DETECTION, DetectionMethod.EMOTIONAL_PHRASE,
+                  DetectionMethod.SHOCKING_STATEMENT}
+
 EXPLANATIONS = {
     "audio_energy": "Sudden audio spike",
     "motion_intensity": "Rapid motion or action",
@@ -43,13 +48,16 @@ EXPLANATIONS = {
     "video_understanding": "Visually viral scene",
     "hook_detection": "Strong hook in opening seconds",
     "narrative_analysis": "Compelling story moment",
+    "llm_judge": "Strong standalone clip (AI judge)",
 }
 
 
 class MomentAnalyzer:
     def __init__(self, config: DetectionConfig):
         self.config = config
-        self.detectors = build_detectors(config)
+        self.all_detectors = build_detectors(config)
+        self.detectors = list(self.all_detectors)
+        self.ai_judge_status: str | None = None
         self.detector_errors: dict[str, str] = {}
         self.detector_times: dict[str, float] = {}
         self.features = FeatureExtractor()
@@ -66,6 +74,7 @@ class MomentAnalyzer:
         """Returns (moments ranked best-first, transcript or None)."""
         video = Path(video_path).resolve()
         self.detector_errors, self.detector_times = {}, {}
+        self.detectors = self._select_detectors()
 
         info = probe_video(video, self.config.ffprobe_path)
         if info.duration <= 0:
@@ -96,10 +105,36 @@ class MomentAnalyzer:
         moments.sort(key=lambda m: m.combined_score, reverse=True)
         moments = moments[: self.config.max_moments]
         assign_tiers(moments, self.config)
+        judge = self._judge()
         for m in moments:
             m.explanations = self.explain(m)
+            verdict = judge.reason_for(m.start_time, m.end_time) if judge else None
+            if verdict:
+                m.ai_reason = verdict[0]
+                m.explanations = [f"AI: {verdict[0]}"] + [e for e in m.explanations
+                                                          if e != EXPLANATIONS["llm_judge"]]
         logger.info(f"Found {len(moments)} moments")
         return moments, transcript
+
+    # ------------------------------------------------------------ AI judge
+    def _judge(self) -> LLMJudgeDetector | None:
+        return next((d for d in self.detectors if isinstance(d, LLMJudgeDetector)), None)
+
+    def _select_detectors(self) -> list:
+        """Use the AI judge instead of the keyword speech detectors when Ollama is ready;
+        otherwise fall back to the keyword detectors and say why."""
+        judge = next((d for d in self.all_detectors if isinstance(d, LLMJudgeDetector)), None)
+        if judge is None:
+            self.ai_judge_status = None
+            return list(self.all_detectors)
+        ok, msg = judge.check_ready()
+        self.ai_judge_status = msg
+        if ok:
+            logger.info(f"{msg}: the AI judge replaces the keyword speech detectors")
+            return [d for d in self.all_detectors if d.method not in KEYWORD_SPEECH]
+        logger.warning(f"AI judge unavailable ({msg}); using keyword speech detectors instead")
+        self.detector_errors["llm_judge"] = f"Not used, keyword detectors ran instead. {msg}"
+        return [d for d in self.all_detectors if d is not judge]
 
     @staticmethod
     def explain(moment: ViralMoment) -> list[str]:

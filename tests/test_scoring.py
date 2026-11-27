@@ -190,3 +190,16 @@ def test_single_signal_is_weaker_than_agreement():
     assert m_lone.combined_score <= 50 < m_both.combined_score
     scoring.assign_tiers([m_lone], cfg)
     assert m_lone.tier != ViralityTier.TIER_A
+
+
+def test_ai_judge_can_carry_a_calm_moment():
+    """A quiet but great moment (only the AI judge fires) must still be able to rank."""
+    cfg = make_config()
+    great = events(*burst(M.LLM_JUDGE, 20, 60, 85))          # judge: 8.5/10, nothing else
+    okay = events(*burst(M.LLM_JUDGE, 20, 60, 60))           # judge: 6/10
+    (m_great,), _ = scoring.detect_moments(great, 120.0, None, cfg)
+    (m_okay,), _ = scoring.detect_moments(okay, 120.0, None, cfg)
+    assert m_great.combined_score == pytest.approx(0.7 * 85) and m_okay.combined_score == pytest.approx(0.7 * 60)
+    scoring.assign_tiers([m_great], cfg)
+    scoring.assign_tiers([m_okay], cfg)
+    assert m_great.tier == ViralityTier.TIER_A and m_okay.tier == ViralityTier.TIER_B

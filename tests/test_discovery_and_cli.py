@@ -58,3 +58,12 @@ def test_cli_no_face(tmp_path):
     from viral_detector.config import DetectionMethod
     cfg = build_config(build_parser().parse_args(["batch", "-i", str(tmp_path), "--no-face"]), tmp_path)
     assert DetectionMethod.FACE_EMOTION not in cfg.enabled_methods
+
+
+def test_cli_ai_options(tmp_path):
+    from viral_detector.config import DetectionMethod
+    parse = build_parser().parse_args
+    cfg = build_config(parse(["batch", "-i", str(tmp_path), "--ai-model", "llama3.2:3b"]), tmp_path)
+    assert cfg.llm_model == "llama3.2:3b" and DetectionMethod.LLM_JUDGE in cfg.enabled_methods
+    cfg = build_config(parse(["batch", "-i", str(tmp_path), "--no-ai"]), tmp_path)
+    assert DetectionMethod.LLM_JUDGE not in cfg.enabled_methods

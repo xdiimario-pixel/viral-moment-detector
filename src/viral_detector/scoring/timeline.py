@@ -250,6 +250,10 @@ def make_moment(span: Span, tl: Timeline, config: DetectionConfig) -> ViralMomen
     strong = sum(1 for v in method_scores.values() if v >= config.fusion_high_threshold)
     active = sum(1 for v in method_scores.values() if v >= config.corroboration_min_score)
     score = (0.6 * peak_score + 0.4 * float(seg.mean())) * corroboration(active)
+    # Some signals (the AI judge) are trusted to carry a moment on their own
+    standalone = max((w * method_scores.get(name, 0.0) for name, w in config.standalone_signals.items()),
+                     default=0.0)
+    score = max(score, standalone)
     return ViralMoment(
         start_time=start, end_time=end, duration=end - start,
         combined_score=score, tier=ViralityTier.TIER_C,

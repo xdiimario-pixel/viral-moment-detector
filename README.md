@@ -12,6 +12,7 @@ $ viral-detector analyze podcast.mp4 --gpu --captions srt
 
 ## Features
 
+- **🤖 Local AI judge:** a small LLM running on your own GPU via [Ollama](https://ollama.com) (free, private) reads the transcript in overlapping ~40 s windows and rates each like a short-form editor would: *hook*, *standalone* (makes sense without context), *payoff*, *emotion*, plus a one-line reason. It catches calm hot takes, stories with punchlines and useful tips that keyword rules miss, and it falls back to keyword detectors if Ollama isn't running.
 - **Multi-signal detection:** loudness spikes, motion (optical flow), scene cuts, facial emotion (DeepFace), objects (YOLOv8), and transcript cues (shocking statements, emotional language, arguments). Full mode adds CLIP scene understanding, a humor classifier and LLM re-scoring.
 - **Timeline fusion:** every detector becomes a curve on a 0.5 s grid. Curves are weighted (per content profile), fused, and thresholded *relative to the video itself*, so separate highlights stay separate.
 - **Natural cut points:** Whisper word timestamps are regrouped into real sentences, so clips start and end on sentence boundaries. Long moments are split at pauses, never longer than your limit.
@@ -32,7 +33,7 @@ flowchart LR
     A --> T[Whisper<br/>word timestamps → sentences]
     A --> AD[Audio energy]
     F --> VD[Motion · Scenes · Faces · Objects]
-    T --> SD[Shocking · Emotional · Argument]
+    T --> SD[AI judge via Ollama<br/>or keyword fallback]
     AD & VD & SD --> TL[Timeline fusion<br/>weighted curves, adaptive threshold]
     TL --> R[Refine to sentences<br/>split ≤ max length]
     R --> RK[Rank<br/>agreement boost · hook · pattern memory]
@@ -41,19 +42,20 @@ flowchart LR
 ```
 
 1. **Decode once.** One `FrameProvider` thread decodes the video and feeds sampled frames to each visual detector through bounded queues. If a detector fails, it is cut off so the others never stall.
-2. **Detect.** Each detector emits `(timestamp, score 0–100)` events. Scores are normalized per video (e.g. loudness relative to the video's own loudest 1%).
-3. **Fuse** ([`scoring/timeline.py`](src/viral_detector/scoring/timeline.py)). Events are spread onto a 0.5 s grid per detector, weighted, averaged and smoothed. Moments are the regions at or above the video's 80th percentile (and an absolute floor).
-4. **Refine.** Each region grows to the nearest sentence boundaries (bounded), overlaps are merged, and anything longer than `max_clip_duration` is split at the longest pause.
-5. **Rank.** The score is (0.6 × peak + 0.4 × mean) × *corroboration*, where corroboration grows with the number of detectors that agree (1 → 0.5, 2 → 0.75, 3 → 0.875…). Detector scores are relative to the video but capped by absolute reference levels (e.g. loudness must be ~3× the normal speaking level, sustained for about a second), so a calm video can't manufacture spikes. An optional XGBoost model and cross-video pattern memory can adjust the score further. Tiers are **hybrid**: by rank within the video (top 20% / next 40% / rest), but A needs a score ≥ 50 and B ≥ 30.
-6. **Cut.** Clips that start on a keyframe are stream-copied losslessly; the rest are re-encoded for frame accuracy.
-7. **Reframe** ([`clipping/reframe.py`](src/viral_detector/clipping/reframe.py)). For vertical exports, the clip is sampled every 0.5 s. YOLOv8-pose finds people and their heads, the tracker sticks with the current speaker, and the positions become a crop path: small movements are ignored, drifts become smooth pans, and shot changes become hard cuts. The path is compiled into a single FFmpeg `crop` expression, so there's one encode pass.
+2. **Judge the words** ([`llm/judge.py`](src/viral_detector/llm/judge.py)). The transcript is cut into overlapping ~40 s windows on sentence boundaries. Batches of windows go to the local model with a strict rubric and a JSON schema (Ollama structured outputs, temperature 0), so replies always parse. Ratings are cached per (model, text), so re-running a video costs nothing.
+3. **Detect.** Each detector emits `(timestamp, score 0–100)` events. Scores are normalized per video (e.g. loudness relative to the video's own loudest 1%).
+4. **Fuse** ([`scoring/timeline.py`](src/viral_detector/scoring/timeline.py)). Events are spread onto a 0.5 s grid per detector, weighted, averaged and smoothed. Moments are the regions at or above the video's 80th percentile (and an absolute floor).
+5. **Refine.** Each region grows to the nearest sentence boundaries (bounded), overlaps are merged, and anything longer than `max_clip_duration` is split at the longest pause.
+6. **Rank.** The score is (0.6 × peak + 0.4 × mean) × *corroboration*, where corroboration grows with the number of detectors that agree (1 → 0.5, 2 → 0.75, 3 → 0.875…). Detector scores are relative to the video but capped by absolute reference levels (e.g. loudness must be ~3× the normal speaking level, sustained for about a second), so a calm video can't manufacture spikes. An optional XGBoost model and cross-video pattern memory can adjust the score further. The AI judge is trusted to carry a moment on its own (score ≥ 0.7 × its rating), so a quiet but great moment can still rank: 8/10 gives an A, 5–7 a B. Tiers are **hybrid**: by rank within the video (top 20% / next 40% / rest), but A needs a score ≥ 50 and B ≥ 30.
+7. **Cut.** Clips that start on a keyframe are stream-copied losslessly; the rest are re-encoded for frame accuracy.
+8. **Reframe** ([`clipping/reframe.py`](src/viral_detector/clipping/reframe.py)). For vertical exports, the clip is sampled every 0.5 s. YOLOv8-pose finds people and their heads, the tracker sticks with the current speaker, and the positions become a crop path: small movements are ignored, drifts become smooth pans, and shot changes become hard cuts. The path is compiled into a single FFmpeg `crop` expression, so there's one encode pass.
 
 ## Modes
 
 | Mode | Detectors | Whisper | Typical use |
 |---|---|---|---|
 | `fast` | audio energy, motion, scene cuts | none | quick previews, gaming, no speech |
-| `balanced` (default) | + face emotion, shocking / emotional / argument speech, hook | `base` | podcasts, interviews |
+| `balanced` (default) | + face emotion, **AI judge** (or keyword speech detectors as fallback), hook | `base` | podcasts, interviews |
 | `full` | + silence, CLIP, humor model, Phi-3 narrative re-scoring | `small` | best quality, needs a strong machine |
 
 Content profiles (`podcast`, `gaming`, `reaction`) re-weight the detectors; `gaming` also enables object detection (YOLO), which is noise for talking-head content. Face emotion is the slowest detector, so turn it off with `--no-face` (or the dashboard checkbox) when faces don't matter.
@@ -83,6 +85,15 @@ winget install Gyan.FFmpeg
 powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1        # add -Cpu if you have no NVIDIA GPU
 ```
 
+### AI judge (optional, recommended)
+
+```powershell
+winget install Ollama.Ollama          # or download from https://ollama.com
+ollama pull qwen2.5:3b                # ~2 GB, fits a 4 GB GPU
+```
+
+Set the `OLLAMA_MODELS` environment variable first if you want models stored on another drive. Any Ollama model works (`--ai-model llama3.2:3b`); without Ollama the tool uses its keyword detectors.
+
 ### Manual (any OS)
 
 ```bash
@@ -110,6 +121,7 @@ Upload a video (or pick one from the input folder), choose a mode, and click **A
 viral-detector analyze talk.mp4 interview.mov -o clips/ --gpu --captions srt --vertical
 viral-detector batch  -i ~/Videos/inbox -o clips/ --mode fast       # every video in a folder, once
 viral-detector analyze talk.mp4 --gpu --no-face                    # skip face emotion for speed
+viral-detector analyze talk.mp4 --gpu --ai-model llama3.2:3b       # pick the AI judge model (or --no-ai)
 viral-detector watch  -i ~/Videos/inbox -o clips/ --profile podcast # keep watching for new files
 viral-detector add-hook "here's the crazy part"                     # custom hook phrase
 viral-detector analyze talk.mp4 --vertical 4:5 --no-tracking       # 4:5 centre crop instead of 9:16 tracking
@@ -167,6 +179,7 @@ clips/
 │   ├── pipeline.py               # analyze → rank → cut, shared by every interface
 │   ├── analyzer.py               # runs detectors in parallel, collects events
 │   ├── review.py                 # keep/reject decisions and ZIP export
+│   ├── llm/                      # Ollama client + AI judge (windows, rubric, cache)
 │   ├── cli.py · watcher.py       # command line and folder watcher
 │   ├── config.py · models.py     # settings and data types
 │   ├── dsp.py                    # small numpy signal helpers
@@ -183,7 +196,7 @@ clips/
 
 ```bash
 pip install -e .[dev]
-pytest                 # 67 unit tests: scoring and tiers, reframing, review/ZIP, captions, transcripts, config, CLI, DSP
+pytest                 # 80 unit tests: scoring and tiers, AI judge (with a fake Ollama), reframing, review/ZIP, captions, config, CLI, DSP
 ruff check src tests app
 ```
 
@@ -193,7 +206,8 @@ CI runs lint and tests on Python 3.10–3.12 for every push.
 
 - **No ground truth yet.** Detector weights, reference levels and tier floors are hand-tuned on test videos. "Viral" isn't measured against real audience data, so treat scores as a guide, not a prediction.
 - A very uniform video can produce no clips at all: by design, nothing is cut unless something rises clearly above the video's baseline.
-- The speech detectors are keyword and sentiment based; sarcasm and subtle humor are missed outside full mode.
+- The AI judge is a small 3B model: much better than keywords, but it can over- or under-rate moments and miss subtle sarcasm. Bigger models (e.g. 7–8B) judge better if your GPU has the memory.
+- Without Ollama, speech is judged by keyword and sentiment rules, which miss stories, sarcasm and calm hot takes.
 - Transcription is English by default (`whisper_language=None` auto-detects).
 - Face emotion uses OpenCV's frontal face detector, so faces in strong profile aren't analysed (reframing uses pose keypoints and isn't affected).
 - Reframing follows the largest or current person; it doesn't yet know *who is speaking* when two people share the frame.
@@ -202,7 +216,8 @@ CI runs lint and tests on Python 3.10–3.12 for every push.
 
 - [ ] Evaluation set using real audience retention data (e.g. YouTube "most replayed"), with precision@k against baselines
 - [ ] Learn fusion weights from that data instead of hand-tuning
-- [ ] LLM scoring of transcript windows with structured output
+- [x] Local LLM judge of transcript windows with structured output
+- [ ] AI-generated titles and hashtags per clip
 - [x] Speaker-following 9:16 reframing
 - [ ] Active-speaker detection (lip movement / audio direction) for two-person shots
 - [ ] Docker image

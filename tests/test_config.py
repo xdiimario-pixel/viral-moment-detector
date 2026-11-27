@@ -68,3 +68,15 @@ def test_face_emotion_can_be_turned_off(make_config):
     cfg = make_config(use_face_emotion=False)
     cfg.apply_mode()
     assert M.FACE_EMOTION not in cfg.enabled_methods and M.MOTION in cfg.enabled_methods
+
+
+def test_ai_judge_in_balanced_only_when_enabled(make_config):
+    cfg = make_config()
+    cfg.apply_mode()
+    assert M.LLM_JUDGE in cfg.enabled_methods
+    fast = make_config(processing_mode="fast")
+    fast.apply_mode()
+    assert M.LLM_JUDGE not in fast.enabled_methods
+    off = make_config(use_llm_judge=False)
+    off.apply_mode()
+    assert M.LLM_JUDGE not in off.enabled_methods and M.SHOCKING_STATEMENT in off.enabled_methods

@@ -10,6 +10,7 @@ import streamlit as st
 from viral_detector import ContentProfile, DetectionConfig, ViralPipeline, configure_logging
 from viral_detector.cli import find_tool
 from viral_detector.clipping.captions import parse_srt
+from viral_detector.llm.ollama import OllamaClient
 from viral_detector.media.discovery import VIDEO_EXTENSIONS, find_videos
 from viral_detector.review import KEEP, REJECT, UNDECIDED, ReviewStore, build_zip
 
@@ -36,6 +37,11 @@ def thumbnail(video_path: str, t: float):
     finally:
         cap.release()
     return cv2.cvtColor(frame, cv2.COLOR_BGR2RGB) if ok else None
+
+
+@st.cache_data(ttl=15, show_spinner=False)
+def ollama_status(model: str) -> tuple[bool, str]:
+    return OllamaClient().check_ready(model)
 
 
 def save_review(clip_dir: Path, clip_name: str, widget_key: str) -> None:
@@ -86,6 +92,13 @@ with st.sidebar:
     use_gpu = st.checkbox("Use NVIDIA GPU", value=False)
     use_face = st.checkbox("Face emotion", value=True, disabled=mode == "fast",
                            help="Slowest detector. Turn off for faster runs on content where faces don't matter.")
+    use_ai = st.checkbox("🤖 AI judge (local LLM)", value=True, disabled=mode == "fast",
+                         help="A local model (Ollama) reads the transcript and rates each part as a standalone "
+                              "clip. Replaces the keyword detectors; falls back to them if Ollama isn't running.")
+    ai_model = st.text_input("AI model", value="qwen2.5:3b", disabled=not use_ai or mode == "fast")
+    if use_ai and mode != "fast":
+        ready, msg = ollama_status(ai_model)
+        (st.success if ready else st.warning)(msg if not ready else f"Ollama ready ({ai_model})", icon="🤖")
     with st.expander("Clips"):
         max_clip = st.slider("Maximum clip length (s)", 10, 300, 60, 5)
         max_moments = st.slider("Maximum clips per video", 1, 50, 10)
@@ -130,6 +143,7 @@ with tab_run:
         config = DetectionConfig(
             watch_folder=watch_folder, output_folder=output_folder, ffmpeg_path=ffmpeg, ffprobe_path=ffprobe,
             processing_mode=mode, use_gpu=use_gpu, use_face_emotion=use_face,
+            use_llm_judge=use_ai, llm_model=ai_model,
             content_profile=None if profile == "auto" else ContentProfile(profile),
             max_clip_duration=float(max_clip), max_moments=max_moments,
             add_captions=captions, caption_export_srt=True, vertical_export=vertical,
@@ -209,8 +223,11 @@ with tab_results:
                         st.image(img, caption=f"peak at {m.peak_time:.1f}s", width=260)
                 with right:
                     st.progress(min(m.combined_score, 100) / 100, text=f"Score {m.combined_score:.1f}")
-                    if m.explanations:
-                        st.markdown("💡 " + " · ".join(m.explanations))
+                    if m.ai_reason:
+                        st.markdown(f"🤖 **{m.ai_reason}**")
+                    others = [e for e in m.explanations if not e.startswith("AI: ")]
+                    if others:
+                        st.markdown("💡 " + " · ".join(others))
                     if m.method_scores:
                         st.caption("Signals: " + " · ".join(
                             f"{k} {v:.0f}" for k, v in sorted(m.method_scores.items(), key=lambda x: -x[1])))

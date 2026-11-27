@@ -18,6 +18,7 @@ class DetectionMethod(str, Enum):
     VIDEO_UNDERSTANDING = "video_understanding"
     HOOK_DETECTION = "hook_detection"
     NARRATIVE_ANALYSIS = "narrative_analysis"
+    LLM_JUDGE = "llm_judge"
 
 
 class ContentProfile(str, Enum):
@@ -114,6 +115,19 @@ class DetectionConfig:
     tier_a_min_score: float = 50.0
     tier_b_min_score: float = 30.0
     corroboration_min_score: float = 40.0   # a detector counts as agreeing if it reaches this in the moment
+    # Signals trusted to carry a moment on their own: score >= weight x signal. The AI judge reads
+    # the words, so a calm but great moment (a quiet hot take) can still rank: 8/10 -> A, 5-7 -> B.
+    standalone_signals: dict[str, float] = field(default_factory=lambda: {"llm_judge": 0.7})
+
+    # ---- AI judge (local LLM via Ollama) ----
+    use_llm_judge: bool = True              # falls back to keyword detectors if Ollama isn't running
+    llm_model: str = "qwen2.5:3b"
+    llm_url: str = "http://127.0.0.1:11434"
+    llm_window_sec: float = 40.0            # transcript window judged as one candidate clip
+    llm_stride_sec: float = 20.0            # windows overlap by window - stride
+    llm_batch_size: int = 4                 # windows judged per request
+    llm_min_score: float = 30.0             # windows scoring below this add nothing to the timeline
+    llm_timeout_sec: float = 180.0
     tier_a_threshold: float = 80.0
     tier_b_threshold: float = 50.0
     tier_c_threshold: float = 20.0
@@ -189,6 +203,7 @@ class DetectionConfig:
         "video_understanding": 1.0,
         "hook_detection": 1.0,
         "narrative_analysis": 0.5,
+        "llm_judge": 2.0,
     })
 
     ml_blending_ratio: float = 0.3
@@ -258,6 +273,10 @@ class DetectionConfig:
             return
         if not self.use_face_emotion:
             self.enabled_methods.discard(DetectionMethod.FACE_EMOTION)
+        if self.processing_mode == "balanced" and self.use_llm_judge:
+            self.enabled_methods.add(DetectionMethod.LLM_JUDGE)
+        if not self.use_llm_judge:
+            self.enabled_methods.discard(DetectionMethod.LLM_JUDGE)
 
     def validate(self) -> None:
         for attr in ["audio_energy_threshold", "motion_threshold", "scene_change_threshold", "silence_threshold"]:

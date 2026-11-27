@@ -156,7 +156,8 @@ class VideoCutter:
             "start_time": round(start, 3), "end_time": round(end, 3), "duration": round(end - start, 3),
             "peak_time": round(m.peak_time, 3),
             "method_scores": {k: round(v, 2) for k, v in m.method_scores.items()},
-            "explanations": m.explanations, "created": datetime.now().isoformat(timespec="seconds"),
+            "explanations": m.explanations, "ai_reason": m.ai_reason,
+            "created": datetime.now().isoformat(timespec="seconds"),
         }
         out.with_suffix(".json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
 

@@ -48,6 +48,7 @@ class HookDetector(Detector):
             DetectionMethod.FACE_EMOTION: w.get("face_emotion", 0.2),
             DetectionMethod.SHOCKING_STATEMENT: w.get("shocking_statement", 0.2),
             DetectionMethod.EMOTIONAL_PHRASE: w.get("emotional_phrase", 0.2),
+            DetectionMethod.LLM_JUDGE: w.get("llm_judge", 0.4),
         }
         weighted = total = 0.0
         for ts, dets in (all_results or {}).items():

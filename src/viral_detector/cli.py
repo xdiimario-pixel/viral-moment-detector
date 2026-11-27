@@ -50,6 +50,8 @@ def _add_common(p: argparse.ArgumentParser) -> None:
                    help="Also export vertical clips (default 9:16) that follow the speaker's face")
     p.add_argument("--no-tracking", action="store_true", help="Vertical clips use a fixed centre crop")
     p.add_argument("--no-face", action="store_true", help="Skip face emotion (the slowest detector)")
+    p.add_argument("--no-ai", action="store_true", help="Skip the AI judge; use keyword speech detectors")
+    p.add_argument("--ai-model", default="qwen2.5:3b", help="Ollama model for the AI judge")
     p.add_argument("--no-cut", action="store_true", help="Only analyze; don't write clips")
     p.add_argument("--ml-model", help="Path to a trained viral_model.pkl")
     p.add_argument("--config", type=Path, help="JSON file with extra DetectionConfig fields")
@@ -87,6 +89,7 @@ def build_config(args: argparse.Namespace, watch_folder: Path) -> DetectionConfi
         add_captions=bool(args.captions), caption_export_srt=args.captions == "srt",
         vertical_export=bool(args.vertical), vertical_aspect=args.vertical or "9:16",
         vertical_tracking=not args.no_tracking, use_face_emotion=not args.no_face,
+        use_llm_judge=not args.no_ai, llm_model=args.ai_model,
         ml_model_path=args.ml_model, enable_profiling=args.profiling,
         **extra,
     )

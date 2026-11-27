@@ -4,6 +4,7 @@ from ..config import DetectionConfig, DetectionMethod
 from .audio import AudioEnergyDetector, SilenceDetector
 from .base import Detector, TranscriptDetector, VisualDetector
 from .hook import HookDetector
+from .llm_judge import LLMJudgeDetector
 from .narrative import NarrativeAnalysisDetector
 from .speech import (
     ArgumentDetector,
@@ -27,6 +28,7 @@ REGISTRY: dict[DetectionMethod, type[Detector]] = {
     DetectionMethod.EMOTIONAL_PHRASE: EmotionalPhraseDetector,
     DetectionMethod.SHOCKING_STATEMENT: ShockingStatementDetector,
     DetectionMethod.HOOK_DETECTION: HookDetector,
+    DetectionMethod.LLM_JUDGE: LLMJudgeDetector,
     # NARRATIVE_ANALYSIS is not a per-timestamp detector; the analyzer uses it to re-score top moments.
 }
 
@@ -45,6 +47,7 @@ __all__ = [
     "FaceEmotionDetector",
     "HookDetector",
     "JokeDetector",
+    "LLMJudgeDetector",
     "MotionDetector",
     "NarrativeAnalysisDetector",
     "ObjectDetector",
