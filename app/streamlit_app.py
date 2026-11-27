@@ -8,10 +8,10 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
+from studio_view import render_studio  # app/ is on sys.path when Streamlit runs this file
 from viral_detector import ContentProfile, DetectionConfig, configure_logging
 from viral_detector.cli import find_tool
 from viral_detector.clipping.captions import parse_srt
-from viral_detector.clipping.cutter import VideoCutter
 from viral_detector.jobs import DONE, FAILED, STAGES, JobManager, stage_index
 from viral_detector.llm.ollama import OllamaClient
 from viral_detector.media.discovery import VIDEO_EXTENSIONS, find_videos
@@ -42,6 +42,7 @@ st.markdown("""<style>
 .vm-step.done{color:#5DCAA5;border-color:#0F6E56}
 .vm-step.now{color:#fff;background:#534AB7;border-color:#7F77DD}
 .vm-muted{color:#9a9eaf;font-size:13px}
+div[data-testid="stButtonGroup"] > div{flex-wrap:wrap;overflow-x:visible;row-gap:6px}
 </style>""", unsafe_allow_html=True)
 
 
@@ -86,7 +87,15 @@ def set_review(clip_dir: Path, clip_name: str, status: str) -> None:
     st.session_state.zip_path = None
 
 
-def badge(tier: str, score: float) -> str:
+def open_studio(clip_index: int) -> None:
+    """Card button callback: jump to the Studio with this clip selected."""
+    st.session_state.studio_clip = clip_index
+    st.session_state.view = "🎛️ Studio"
+
+
+def badge(tier: str, score: float, manual: bool = False) -> str:
+    if manual:
+        return '<span class="vm-badge" style="background:#FAEEDA;color:#633806">✋ Manual</span>'
     bg, fg, _ = TIER_STYLE.get(tier, TIER_STYLE["C"])
     return f'<span class="vm-badge" style="background:{bg};color:{fg}">Tier {tier} · {score:.0f}</span>'
 
@@ -202,10 +211,12 @@ st.markdown("## 🔥 Viral Moment Detector")
 st.markdown('<div class="vm-muted">Finds the best moments in long videos and turns them into '
             'ready-to-post clips</div>', unsafe_allow_html=True)
 reports = list_reports(output_folder)
-tab_run, tab_results, tab_summary = st.tabs(["📹 Analyze", "🎬 Results", "📊 Summary"])
+VIEWS = ["📹 Analyze", "🎬 Results", "🎛️ Studio", "📊 Summary"]
+st.session_state.setdefault("view", VIEWS[0])
+view = st.segmented_control("View", VIEWS, key="view", label_visibility="collapsed") or VIEWS[0]
 
 # ==================== ANALYZE ====================
-with tab_run:
+if view == VIEWS[0]:
     videos = find_videos(watch_folder, output_folder) if watch_folder.exists() else []
     if not videos and not reports and not job_manager().snapshot():
         st.markdown("""
@@ -267,14 +278,14 @@ with tab_run:
 
     jobs_panel()
 
-# ==================== RESULTS ====================
+# ==================== RESULTS / STUDIO ====================
 selected_report = None
-with tab_results:
+if view != VIEWS[0]:
     if not reports:
         st.markdown("""<div style="text-align:center;padding:2.5rem 1rem">
   <div style="font-size:40px">🎞️</div><h3 style="margin:.3rem 0">Your clips will appear here</h3>
-  <div class="vm-muted">Analyze a video in the first tab. Every past analysis in your output folder shows up
-  here, so you can come back to review it any time.</div></div>""", unsafe_allow_html=True)
+  <div class="vm-muted">Analyze a video first. Every past analysis in your output folder shows up
+  here, so you can come back to review or edit it any time.</div></div>""", unsafe_allow_html=True)
     else:
         paths = [str(p) for p in reports]
         wanted = st.session_state.report_path
@@ -287,136 +298,121 @@ with tab_results:
             st.session_state.zip_path = st.session_state.focus_clip = None
         result = cached_report(str(selected_report), selected_report.stat().st_mtime)
         clip_dir = selected_report.parent
-        store = ReviewStore(clip_dir)
-        moments = result.moments
+        if view == VIEWS[1]:
+            store = ReviewStore(clip_dir)
+            moments = result.moments
 
-        if not moments:
-            st.info("No standout moments: nothing in this video rose clearly above its baseline. "
-                    "That usually means it is uniformly calm.", icon="🌙")
-        else:
-            counts = store.counts([Path(m.clip_path).name for m in moments if m.clip_path])
-            k = st.columns(4)
-            k[0].metric("Clips", len(moments))
-            k[1].metric("Tier A", sum(1 for m in moments if m.tier.value == "A"))
-            k[2].metric("Kept", f"{counts[KEEP]} / {len(moments)}")
-            k[3].metric("Processed in", f"{result.elapsed_sec / 60:.1f} min" if result.elapsed_sec >= 60
-                        else f"{result.elapsed_sec:.0f}s")
+            if not moments:
+                st.info("No standout moments: nothing in this video rose clearly above its baseline. "
+                        "That usually means it is uniformly calm.", icon="🌙")
+            else:
+                counts = store.counts([Path(m.clip_path).name for m in moments if m.clip_path])
+                k = st.columns(4)
+                k[0].metric("Clips", len(moments))
+                k[1].metric("Tier A", sum(1 for m in moments if m.tier.value == "A"))
+                k[2].metric("Kept", f"{counts[KEEP]} / {len(moments)}")
+                k[3].metric("Processed in", f"{result.elapsed_sec / 60:.1f} min" if result.elapsed_sec >= 60
+                            else f"{result.elapsed_sec:.0f}s")
 
-            chart = timeline_chart(result)
-            if chart is not None:
-                st.markdown(f'<div class="vm-muted">Virality timeline · {result.video_path.name} · '
-                            f'click a clip to focus it, double-click to reset</div>', unsafe_allow_html=True)
-                event = st.altair_chart(chart, width="stretch", on_select="rerun", key="timeline")
-                picked = (event.selection.get("clip_pick") or []) if event else []
-                if picked and "clip" in picked[0]:
-                    st.session_state.focus_clip = int(picked[0]["clip"])
+                chart = timeline_chart(result)
+                if chart is not None:
+                    st.markdown(f'<div class="vm-muted">Virality timeline · {result.video_path.name} · '
+                                f'click a clip to focus it, double-click to reset</div>', unsafe_allow_html=True)
+                    event = st.altair_chart(chart, width="stretch", on_select="rerun", key="timeline")
+                    picked = (event.selection.get("clip_pick") or []) if event else []
+                    if picked and "clip" in picked[0]:
+                        st.session_state.focus_clip = int(picked[0]["clip"])
 
-            bar = st.columns([4, 2, 2, 3], vertical_alignment="center")
-            show = bar[0].segmented_control("Show", ["All", "To review", "Kept", "Not rejected"],
-                                            default="All", label_visibility="collapsed") or "All"
-            zip_kept = bar[1].button("📦 ZIP kept", disabled=counts[KEEP] == 0, width="stretch")
-            zip_all = bar[2].button("📦 ZIP all but rejected", width="stretch")
-            if zip_kept or zip_all:
-                zip_path = clip_dir / f"{result.video_path.stem}_{'kept' if zip_kept else 'clips'}.zip"
-                with st.spinner("Packing clips..."):
-                    n = build_zip(moments, store, zip_path, only_kept=zip_kept)
-                st.session_state.zip_path = (str(zip_path), n)
-            if st.session_state.zip_path and Path(st.session_state.zip_path[0]).exists():
-                zp, n = st.session_state.zip_path
-                with open(zp, "rb") as fh:
-                    bar[3].download_button(f"⬇️ {Path(zp).name} ({n} clips, {Path(zp).stat().st_size / 1e6:.0f} MB)",
-                                           fh, file_name=Path(zp).name, mime="application/zip",
-                                           width="stretch")
+                bar = st.columns([4, 2, 2, 3], vertical_alignment="center")
+                show = bar[0].segmented_control("Show", ["All", "To review", "Kept", "Not rejected"],
+                                                default="All", label_visibility="collapsed") or "All"
+                zip_kept = bar[1].button("📦 ZIP kept", disabled=counts[KEEP] == 0, width="stretch")
+                zip_all = bar[2].button("📦 ZIP all but rejected", width="stretch")
+                if zip_kept or zip_all:
+                    zip_path = clip_dir / f"{result.video_path.stem}_{'kept' if zip_kept else 'clips'}.zip"
+                    with st.spinner("Packing clips..."):
+                        n = build_zip(moments, store, zip_path, only_kept=zip_kept)
+                    st.session_state.zip_path = (str(zip_path), n)
+                if st.session_state.zip_path and Path(st.session_state.zip_path[0]).exists():
+                    zp, n = st.session_state.zip_path
+                    with open(zp, "rb") as fh:
+                        bar[3].download_button(f"⬇️ {Path(zp).name} ({n} clips, {Path(zp).stat().st_size / 1e6:.0f} MB)",
+                                               fh, file_name=Path(zp).name, mime="application/zip",
+                                               width="stretch")
 
-            focus = st.session_state.focus_clip
-            if focus is not None and focus < len(moments):
-                c1, c2 = st.columns([5, 1], vertical_alignment="center")
-                c1.markdown(f"Showing clip **#{focus + 1}** from the timeline")
-                if c2.button("Show all clips", width="stretch"):
-                    st.session_state.focus_clip = None
-                    st.rerun()
+                focus = st.session_state.focus_clip
+                if focus is not None and focus < len(moments):
+                    c1, c2 = st.columns([5, 1], vertical_alignment="center")
+                    c1.markdown(f"Showing clip **#{focus + 1}** from the timeline")
+                    if c2.button("Show all clips", width="stretch"):
+                        st.session_state.focus_clip = None
+                        st.rerun()
 
-            visible = []
-            for i, m in enumerate(moments):
-                name = Path(m.clip_path).name if m.clip_path else f"moment_{i}"
-                status = store.get(name)
-                if focus is not None and i != focus:
-                    continue
-                if ((show == "To review" and status != UNDECIDED) or (show == "Kept" and status != KEEP)
-                        or (show == "Not rejected" and status == REJECT)):
-                    continue
-                visible.append((i, m, name, status))
-            if not visible:
-                st.caption("No clips match this filter.")
+                visible = []
+                for i, m in enumerate(moments):
+                    name = Path(m.clip_path).name if m.clip_path else f"moment_{i}"
+                    status = store.get(name)
+                    if focus is not None and i != focus:
+                        continue
+                    if ((show == "To review" and status != UNDECIDED) or (show == "Kept" and status != KEEP)
+                            or (show == "Not rejected" and status == REJECT)):
+                        continue
+                    visible.append((i, m, name, status))
+                if not visible:
+                    st.caption("No clips match this filter.")
 
-            for row_start in range(0, len(visible), 3):
-                cols = st.columns(3)
-                for col, (i, m, name, status) in zip(cols, visible[row_start:row_start + 3]):
-                    with col.container(border=True):
-                        c_start = m.clip_start if m.clip_start is not None else m.start_time
-                        c_end = m.clip_end if m.clip_end is not None else m.end_time
-                        preview = m.vertical_path if m.vertical_path and Path(m.vertical_path).exists() else m.clip_path
-                        if preview and Path(preview).exists():
-                            st.video(preview)
-                        else:
-                            st.caption("Clip file missing; see viral_detector.log.")
-                        state = {KEEP: "✅ Kept", REJECT: "❌ Rejected"}.get(status, "")
-                        st.markdown(f"{badge(m.tier.value, m.combined_score)} "
-                                    f"<span class='vm-muted'>&nbsp;#{i + 1} · {fmt_time(c_start)} · "
-                                    f"{c_end - c_start:.0f}s &nbsp;{state}</span>", unsafe_allow_html=True)
-                        st.markdown(f"**{m.ai_title or f'Moment at {fmt_time(c_start)}'}**")
-                        if m.ai_hashtags:
-                            st.markdown(chips(m.ai_hashtags), unsafe_allow_html=True)
-                        if m.clip_path:
-                            b1, b2 = st.columns(2)
-                            b1.button("✅ Keep" if status != KEEP else "✅ Kept", key=f"keep_{clip_dir}_{name}",
-                                      type="primary" if status == KEEP else "secondary", width="stretch",
-                                      on_click=set_review, args=(clip_dir, name, KEEP))
-                            b2.button("❌ Reject" if status != REJECT else "❌ Rejected", key=f"rej_{clip_dir}_{name}",
-                                      width="stretch", on_click=set_review, args=(clip_dir, name, REJECT))
-                        with st.expander("Details, trim and captions"):
-                            if m.ai_reason:
-                                st.markdown(f"🤖 {m.ai_reason}")
-                            chart = why_chart(m)
-                            if chart is not None:
-                                st.markdown('<div class="vm-muted">Why this clip</div>', unsafe_allow_html=True)
-                                st.altair_chart(chart, width="stretch")
-                            if m.ai_title:
-                                st.code(f"{m.ai_title}\n\n{' '.join(m.ai_hashtags)}".strip(), language=None,
-                                        wrap_lines=True)
-                            if m.vertical_path and m.clip_path and Path(m.clip_path).exists():
-                                st.markdown('<div class="vm-muted">Wide version</div>', unsafe_allow_html=True)
-                                st.video(m.clip_path)
+                for row_start in range(0, len(visible), 3):
+                    cols = st.columns(3)
+                    for col, (i, m, name, status) in zip(cols, visible[row_start:row_start + 3]):
+                        with col.container(border=True):
+                            c_start = m.clip_start if m.clip_start is not None else m.start_time
+                            c_end = m.clip_end if m.clip_end is not None else m.end_time
+                            has_vertical = m.vertical_path and Path(m.vertical_path).exists()
+                            preview = m.vertical_path if has_vertical else m.clip_path
+                            if preview and Path(preview).exists():
+                                st.video(preview)
+                            else:
+                                st.caption("Clip file missing; see viral_detector.log.")
+                            state = {KEEP: "✅ Kept", REJECT: "❌ Rejected"}.get(status, "")
+                            st.markdown(f"{badge(m.tier.value, m.combined_score, m.manual)} "
+                                        f"<span class='vm-muted'>&nbsp;#{i + 1} · {fmt_time(c_start)} · "
+                                        f"{c_end - c_start:.0f}s &nbsp;{state}</span>", unsafe_allow_html=True)
+                            st.markdown(f"**{m.ai_title or f'Moment at {fmt_time(c_start)}'}**")
+                            if m.ai_hashtags:
+                                st.markdown(chips(m.ai_hashtags), unsafe_allow_html=True)
                             if m.clip_path:
-                                st.markdown('<div class="vm-muted">Trim</div>', unsafe_allow_html=True)
-                                t1, t2 = st.columns(2)
-                                new_start = t1.number_input("Start (s)", min_value=0.0, value=float(c_start), step=0.5,
-                                                            key=f"start_{clip_dir}_{name}")
-                                new_end = t2.number_input("End (s)", min_value=0.5, value=float(c_end), step=0.5,
-                                                          key=f"end_{clip_dir}_{name}")
-                                if st.button("✂️ Re-cut clip", key=f"recut_{clip_dir}_{name}",
-                                             disabled=(new_start, new_end) == (c_start, c_end),
-                                             width="stretch"):
-                                    with st.spinner("Re-cutting (wide, vertical and captions)..."):
-                                        try:
-                                            ok = VideoCutter(build_config()).recut(
-                                                result.video_path, m, new_start, new_end, result.transcript)
-                                        except ValueError as e:
-                                            ok = False
-                                            st.error(str(e))
-                                    if ok:
-                                        result.write_report(selected_report)
-                                        st.session_state.zip_path = None
-                                        st.rerun()
-                                    else:
-                                        st.error("Re-cut failed; see viral_detector.log.")
-                            if m.srt_path and Path(m.srt_path).exists():
-                                st.markdown('<div class="vm-muted">Captions</div>', unsafe_allow_html=True)
-                                for ts, text in parse_srt(Path(m.srt_path).read_text(encoding="utf-8")):
-                                    st.markdown(f"`{ts[3:8]}` {text}")
+                                b1, b2 = st.columns(2)
+                                b1.button("✅ Keep" if status != KEEP else "✅ Kept", key=f"keep_{clip_dir}_{name}",
+                                          type="primary" if status == KEEP else "secondary", width="stretch",
+                                          on_click=set_review, args=(clip_dir, name, KEEP))
+                                b2.button("❌ Reject" if status != REJECT else "❌ Rejected",
+                                          key=f"rej_{clip_dir}_{name}", width="stretch",
+                                          on_click=set_review, args=(clip_dir, name, REJECT))
+                                st.button("🎛️ Edit in Studio", key=f"studio_{clip_dir}_{name}", width="stretch",
+                                          on_click=open_studio, args=(i,))
+                            with st.expander("Details and captions"):
+                                if m.ai_reason:
+                                    st.markdown(f"🤖 {m.ai_reason}")
+                                chart = why_chart(m)
+                                if chart is not None:
+                                    st.markdown('<div class="vm-muted">Why this clip</div>', unsafe_allow_html=True)
+                                    st.altair_chart(chart, width="stretch")
+                                if m.ai_title:
+                                    st.code(f"{m.ai_title}\n\n{' '.join(m.ai_hashtags)}".strip(), language=None,
+                                            wrap_lines=True)
+                                if m.vertical_path and m.clip_path and Path(m.clip_path).exists():
+                                    st.markdown('<div class="vm-muted">Wide version</div>', unsafe_allow_html=True)
+                                    st.video(m.clip_path)
+                                if m.srt_path and Path(m.srt_path).exists():
+                                    st.markdown('<div class="vm-muted">Captions</div>', unsafe_allow_html=True)
+                                    for ts, text in parse_srt(Path(m.srt_path).read_text(encoding="utf-8")):
+                                        st.markdown(f"`{ts[3:8]}` {text}")
+
+        if view == VIEWS[2]:
+            render_studio(result, selected_report, build_config)
 
 # ==================== SUMMARY ====================
-with tab_summary:
+if view == VIEWS[3]:
     if selected_report is None:
         st.info("Summaries appear here after your first analysis.", icon="📊")
     else:

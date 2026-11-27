@@ -13,6 +13,7 @@ import hashlib
 import json
 import logging
 import threading
+import unicodedata
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -62,11 +63,12 @@ RESPONSE_SCHEMA = {
 }
 
 
-COPY_PROMPT_VERSION = 1
+COPY_PROMPT_VERSION = 2
 
 COPY_SYSTEM_PROMPT = """You write the post text for short-form video clips (TikTok, Reels, Shorts).
+Always write in the SAME language the transcript is spoken in. Never translate.
 For each clip transcript write:
-- title: a scroll-stopping title, max 60 characters, in the language of the clip. Specific and
+- title: a scroll-stopping title, max 60 characters. Specific and
   curiosity-driven, no clickbait lies, no quotes around it, at most one emoji.
 - hashtags: 3 to 5 relevant hashtags, lowercase, no spaces, mixing one broad and several niche ones."""
 
@@ -100,6 +102,21 @@ def clean_hashtag(tag: str) -> str:
     """'#Productivity Tips!' -> '#productivitytips'. Keeps letters/digits from any language."""
     body = "".join(ch for ch in str(tag).lower() if ch.isalnum() or ch == "_")
     return f"#{body}" if body else ""
+
+
+def _scripts(text: str) -> set[str]:
+    """Writing systems used by the letters in text ('LATIN', 'CJK', 'ARABIC', ...)."""
+    out = set()
+    for ch in text:
+        if ch.isalpha():
+            name = unicodedata.name(ch, "")
+            out.add(name.split(" ")[0] if name else "?")
+    return out
+
+
+def matches_language(copy: str, source: str) -> bool:
+    """False when the AI wrote in a script the clip doesn't use (e.g. a Chinese title for English speech)."""
+    return _scripts(copy) <= _scripts(source) if _scripts(source) else True
 
 
 def parse_copy(data: dict, expected_ids: set[int], max_tags: int = 5) -> dict[int, ClipCopy]:
@@ -310,7 +327,8 @@ class TranscriptJudge:
                 todo.append((cid, text))
         for i in range(0, len(todo), self.batch_size):
             batch = todo[i:i + self.batch_size]
-            prompt = "\n".join([f"Write a title and hashtags for each of these {len(batch)} clips.\n"]
+            prompt = "\n".join([f"Write a title and hashtags for each of these {len(batch)} clips, "
+                                "in the language each transcript is spoken in.\n"]
                                 + [f"[id {cid}]\n{text[:1500]}\n" for cid, text in batch])
             try:
                 data = self.client.chat_json(self.model, COPY_SYSTEM_PROMPT, prompt, COPY_SCHEMA,
@@ -320,7 +338,11 @@ class TranscriptJudge:
                 logger.warning(f"AI titles failed for a batch: {e}")
                 got = {}
             for cid, text in batch:
-                if cid in got:
+                copy = got.get(cid)
+                if copy and not matches_language(copy.title + " " + " ".join(copy.hashtags), text):
+                    logger.debug(f"AI title in the wrong language, skipped: {copy.title!r}")
+                    continue
+                if copy:
                     out[cid] = got[cid]
                     self.cache.put_copy(self.model, text, got[cid])
         self.cache.save()

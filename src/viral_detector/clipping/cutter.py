@@ -330,20 +330,30 @@ class VideoCutter:
             samples.append((t, prev if x is not None else None))
         return samples
 
-    def make_vertical(self, clip: Path) -> Path | None:
-        """Crop a clip to `vertical_aspect` (9:16 by default), following the speaker's face."""
+    def make_vertical(self, clip: Path, out: Path | None = None, aspect: str | None = None,
+                      mode: str | None = None, x: float = 0.5, preset: str = "veryfast", crf: int = 21
+                      ) -> Path | None:
+        """Crop a clip to a vertical aspect (9:16 by default).
+
+        mode "track" follows the speaker, "center" is a fixed centre crop, "manual" a fixed crop at
+        position `x` (0 = far left, 1 = far right). Defaults come from the config.
+        """
         info = probe_video(clip, self.config.ffprobe_path)
         if info.width <= 0 or info.height <= 0:
             logger.error(f"Cannot read dimensions of {clip.name}")
             return None
-        aspect = self.config.vertical_aspect
+        aspect = aspect or self.config.vertical_aspect
+        mode = mode or ("track" if self.config.vertical_tracking else "center")
         cw, ch = crop_size(info.width, info.height, aspect)
         if (cw, ch) == (info.width, info.height):
             logger.info(f"{clip.name} is already {aspect}; skipping vertical export")
             return None
 
-        x_expr = f"{(info.width - cw) / 2:.1f}"
-        if self.config.vertical_tracking and cw < info.width:
+        max_x = info.width - cw
+        x_expr = f"{max_x / 2:.1f}"
+        if mode == "manual":
+            x_expr = f"{max(0.0, min(1.0, x)) * max_x:.1f}"
+        elif mode == "track" and cw < info.width:
             samples = self.track_subject(clip)
             found = sum(1 for _, c in samples if c is not None)
             if found:
@@ -354,9 +364,9 @@ class VideoCutter:
                 logger.info(f"{clip.name}: no people found, using centre crop")
 
         suffix = {"9:16": "vertical", "4:5": "portrait", "1:1": "square"}[aspect]
-        out = clip.with_name(f"{clip.stem}_{suffix}.mp4")
+        out = out or clip.with_name(f"{clip.stem}_{suffix}.mp4")
         vf = f"crop=w={cw}:h={ch}:x='{x_expr}':y={(info.height - ch) // 2}"
-        cmd = self._ffmpeg + ["-i", str(clip), "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+        cmd = self._ffmpeg + ["-i", str(clip), "-vf", vf, "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
                               "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", str(out)]
         r = _run(cmd, timeout=600)
         if r.returncode != 0:

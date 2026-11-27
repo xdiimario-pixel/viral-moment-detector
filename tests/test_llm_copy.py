@@ -1,4 +1,4 @@
-from viral_detector.llm.judge import JudgeCache, TranscriptJudge, clean_hashtag, parse_copy
+from viral_detector.llm.judge import JudgeCache, TranscriptJudge, clean_hashtag, matches_language, parse_copy
 
 
 def test_clean_hashtag():
@@ -40,3 +40,11 @@ def test_write_copy_batches_and_caches(tmp_path):
     again = CopyClient()
     cached = TranscriptJudge(again, "m", JudgeCache(tmp_path / "c.json")).write_copy(clips[:6])
     assert again.calls == 0 and cached[5].title == "Title 5"
+
+
+def test_copy_in_another_language_is_rejected():
+    english = "Here is the thing nobody tells you. Plan less, not more."
+    assert matches_language("Plan Less, Win More 🤯 #productivity", english)
+    assert matches_language("Café secrets", english)  # accented Latin is still Latin
+    assert not matches_language("😱揭密你不知道的事", english)
+    assert matches_language("أسرار التخطيط", "هذا هو السر الذي لا يخبرك به أحد")

@@ -82,17 +82,32 @@ def _ass_text(word: str) -> str:
     return word.replace("\\", "").replace("{", "").replace("}", "")
 
 
-def generate_styled_ass(segments: list[dict], start: float, end: float, width: int, height: int,
-                        uppercase: bool = True) -> str:
-    """Bold short-form captions: a few words at a time, the spoken word highlighted.
+def hex_to_ass(colour: str) -> str:
+    """'#RRGGBB' -> ASS '&H00BBGGRR&'."""
+    c = colour.lstrip("#")
+    if len(c) != 6:
+        return HIGHLIGHT
+    return f"&H00{c[4:6]}{c[2:4]}{c[0:2]}&".upper()
 
-    Sized from the real video dimensions, so the same function works for wide and 9:16 clips.
+
+ALIGN = {"bottom": 2, "middle": 5, "top": 8}
+
+
+def generate_styled_ass(segments: list[dict], start: float, end: float, width: int, height: int,
+                        uppercase: bool = True, size: float = 1.0, position: str = "bottom",
+                        words_per_line: int = 4, highlight: str | None = None, mode: str = "styled") -> str:
+    """Short-form captions sized from the real video dimensions (works for wide and 9:16 clips).
+
+    mode "styled": bold, a few words at a time, the spoken word highlighted.
+    mode "clean":  calmer white captions, a short phrase at a time, no highlight.
     """
     vertical = height > width
-    size = round(height * (0.052 if vertical else 0.07))
-    outline = max(2, round(size * 0.09))
-    margin_v = round(height * (0.2 if vertical else 0.08))
+    font = round(height * (0.052 if vertical else 0.07) * max(0.4, min(2.0, size)))
+    outline = max(2, round(font * 0.09))
+    margin_v = round(height * (0.2 if vertical else 0.08)) if position != "middle" else 0
     margin_h = round(width * 0.06)
+    colour = hex_to_ass(highlight) if highlight else HIGHLIGHT
+    bold = -1 if mode == "styled" else 0
     header = (
         "[Script Info]\nScriptType: v4.00+\nWrapStyle: 0\nScaledBorderAndShadow: yes\n"
         f"PlayResX: {width}\nPlayResY: {height}\n\n"
@@ -100,20 +115,24 @@ def generate_styled_ass(segments: list[dict], start: float, end: float, width: i
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
         "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, "
         "MarginL, MarginR, MarginV, Encoding\n"
-        f"Style: Pop,Arial,{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,"
-        f"{outline},{max(1, outline // 2)},2,{margin_h},{margin_h},{margin_v},1\n\n"
+        f"Style: Pop,Arial,{font},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,{bold},0,0,0,100,100,0,0,1,"
+        f"{outline},{max(1, outline // 2)},{ALIGN.get(position, 2)},{margin_h},{margin_h},{margin_v},1\n\n"
         "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
+    per_line = max(1, words_per_line if mode == "styled" else max(words_per_line, 7))
     lines = []
-    for chunk in chunk_words(clip_words(segments, start, end)):
+    for chunk in chunk_words(clip_words(segments, start, end), max_words=per_line):
         texts = [_ass_text(w[2].upper() if uppercase else w[2]) for w in chunk]
+        if mode != "styled":
+            lines.append(f"Dialogue: 0,{ass_time(chunk[0][0])},{ass_time(chunk[-1][1])},Pop,,0,0,0,,{' '.join(texts)}")
+            continue
         for i, (ws, _we, _w) in enumerate(chunk):
             # Each word's highlight lasts until the next word starts (or the line ends), so the
             # line never flickers off between words.
             until = chunk[i + 1][0] if i + 1 < len(chunk) else chunk[-1][1]
             if until <= ws:
                 continue
-            body = " ".join(f"{{\\c{HIGHLIGHT}}}{t}{{\\r}}" if j == i else t for j, t in enumerate(texts))
+            body = " ".join(f"{{\\c{colour}}}{t}{{\\r}}" if j == i else t for j, t in enumerate(texts))
             lines.append(f"Dialogue: 0,{ass_time(ws)},{ass_time(until)},Pop,,0,0,0,,{body}")
     return header + "\n".join(lines) + "\n"
 

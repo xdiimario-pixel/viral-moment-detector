@@ -20,7 +20,8 @@ $ viral-detector analyze podcast.mp4 --gpu --vertical --captions burn
 - **Vertical clips that follow the speaker:** 9:16 (or 4:5 / 1:1) exports for TikTok, Reels and Shorts. YOLOv8-pose finds each person's head (it works in profile too), and a smoothed virtual camera ignores small movements, pans when the speaker drifts, and cuts instantly when the shot changes.
 - **Honest tiers:** a moment needs several independent signals agreeing (and a minimum absolute score) to reach Tier A, so a calm video yields B/C clips, or none, instead of always an "A".
 - **Ready to post:** for every clip, an **AI-written title and hashtags**, plus **bold TikTok-style captions burned in with the spoken word highlighted** (sized separately for the wide and vertical versions), an `.srt` file and JSON metadata.
-- **A dashboard built for reviewing:** background jobs with a live step tracker, a clickable **virality timeline** of the whole video, a grid of **clip cards** (vertical preview, tier badge, AI title, hashtags, one-click keep/reject), a "why this clip" chart, **re-cut** with new start/end, past results, and ZIP download.
+- **A dashboard built for reviewing:** background jobs with a live step tracker, a clickable **virality timeline** of the whole video, a grid of **clip cards** (vertical preview, tier badge, AI title, hashtags, one-click keep/reject), a "why this clip" chart, a manual **Studio** editor, past results, and ZIP download.
+- **A manual Studio when the AI isn't quite right:** trim by clicking words in the transcript, cut out words, make your own clip by searching the transcript, fix caption text and style, set the vertical framing, rewrite the title and hashtags, then preview and render, with undo and reset to the AI's version.
 - **Three ways to run it:** a Streamlit dashboard, a CLI, and a folder watcher that processes new videos as they arrive.
 - **Robust by design:** a missing optional model disables only that detector, and the error is reported in the results instead of crashing the run.
 
@@ -126,7 +127,14 @@ A dark-themed dashboard, built to review clips fast:
 - **Analyze:** drop in videos and click **Analyze**. Jobs run in the background, one at a time; each shows a live step tracker (Load → Detect → Rank → Titles → Cut → Done) while the page stays usable, so you can queue more or review earlier results.
 - **Virality timeline:** the score curve of the whole video with every clip shaded by tier. Click a clip on the timeline to focus it, double-click to reset.
 - **Clip cards:** a grid of cards, each with the vertical clip playing inline, a tier badge and score, the AI title, hashtag chips, and one-click ✅ Keep / ❌ Reject (saved to `review.json`).
-- **Details per clip:** the AI's verdict, a "why this clip" chart of the signals that fired, a copy box for the title and hashtags, the wide version, captions, and start/end fields to **re-cut** the clip (wide, vertical and captions together).
+- **Details per clip:** the AI's verdict, a "why this clip" chart of the signals that fired, a copy box for the title and hashtags, the wide version and captions. **🎛️ Edit in Studio** opens the clip in the Studio.
+- **Studio:** hand-edit any clip:
+  - **Edit by transcript:** click a word to set the start or end, or switch to *Remove words* and click words to cut them out (the parts are joined in one FFmpeg pass).
+  - **Make your own clip:** search the transcript, then click **Clip** to cut a new clip around that sentence (saved under `manual/` with a ✋ Manual badge).
+  - **Captions:** bold pop, clean or off; size, position, upper case, words per line and highlight colour; fix misheard words in a table.
+  - **Framing:** 9:16, 4:5 or 1:1; follow the speaker, centre, or a manual position with a live crop preview.
+  - **Title and hashtags:** edit them, or **✨ New** asks the AI for another pair.
+  - **👁 Preview** renders a quick 480p vertical draft in a few seconds; **✅ Render** writes the wide, vertical and caption files and updates the report. Every render is saved to `<clip>.spec.json`, so **↩ Undo** goes back a version and **⟲ Reset to AI** restores the AI's cut.
 - **Past results:** every analysis in the output folder can be reopened, filtered (to review / kept / not rejected) and downloaded as a ZIP.
 
 Uploads up to 4 GB are allowed; the theme lives in `.streamlit/config.toml`.
@@ -171,9 +179,11 @@ clips/
     │   ├── podcast_A_001.mp4
     │   ├── podcast_A_001_vertical.mp4   # with --vertical (9:16, follows the speaker)
     │   ├── podcast_A_001.srt    # with --captions srt or burn (burn also draws styled captions into the videos)
-    │   └── podcast_A_001.json   # score, timing, AI title/hashtags/verdict, per-detector scores
+    │   ├── podcast_A_001.json   # score, timing, AI title/hashtags/verdict, per-detector scores
+    │   └── podcast_A_001.spec.json  # Studio edits and their history (only once you edit the clip)
     ├── B/ …
-    └── C/ …
+    ├── C/ …
+    └── manual/                  # clips you made yourself in the Studio
 ```
 
 ```json
@@ -191,7 +201,7 @@ clips/
 ## Project structure
 
 ```text
-├── app/streamlit_app.py          # dashboard (UI only)
+├── app/                          # dashboard (UI only): streamlit_app.py + studio_view.py
 ├── src/viral_detector/
 │   ├── pipeline.py               # analyze → rank → cut, shared by every interface
 │   ├── analyzer.py               # runs detectors in parallel, collects events
@@ -204,7 +214,8 @@ clips/
 │   ├── media/                    # probe, audio extraction, frame fan-out, transcription, file discovery
 │   ├── detectors/                # audio, visual, AI judge, keyword fallback, hook + registry
 │   ├── scoring/                  # timeline fusion, corroboration, tiers
-│   └── clipping/                 # FFmpeg cutter + re-cut, SRT and styled captions, vertical reframing
+│   ├── clipping/                 # FFmpeg cutter + re-cut, SRT and styled captions, vertical reframing
+│   └── studio/                   # manual editing: clip spec + history, transcript tools, renderer
 ├── tests/                        # unit tests for the pure logic (numpy only)
 ├── scripts/                      # Windows setup and launcher
 ├── requirements-lock.txt         # exact tested versions
@@ -215,7 +226,7 @@ clips/
 
 ```bash
 pip install -e .[dev]
-pytest                 # 89 unit tests: scoring and tiers, AI judge and titles (fake Ollama), captions, reframing, jobs and stages, review/ZIP, reports, config, CLI
+pytest                 # 99 unit tests: scoring and tiers, AI judge and titles (fake Ollama), captions, reframing, Studio specs and cuts, jobs and stages, review/ZIP, reports, config, CLI
 ruff check src tests app
 ```
 
@@ -239,6 +250,7 @@ CI runs lint and tests on Python 3.10–3.12 for every push.
 - [x] AI-generated titles and hashtags per clip
 - [x] Styled burned-in captions with word highlighting
 - [x] Speaker-following 9:16 reframing
+- [x] Manual Studio: transcript editing, caption and framing control, undo
 - [ ] Active-speaker detection (lip movement / audio direction) for two-person shots
 - [ ] Docker image
 

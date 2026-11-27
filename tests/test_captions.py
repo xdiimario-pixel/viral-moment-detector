@@ -72,3 +72,17 @@ def test_styled_ass_highlights_each_word_and_scales_to_frame():
     assert "PLAN {\\c&H00FFFF&}LESS,{\\r}" in dialogues[1]
     assert dialogues[0].split(",")[1:3] == ["0:00:00.00", "0:00:00.50"]   # holds until the next word
     assert generate_styled_ass([{"start": 0, "end": 1, "text": "{bad}\\x"}], 0, 5, 100, 100).count("{bad}") == 0
+
+
+def test_caption_style_options():
+    from viral_detector.clipping.captions import hex_to_ass
+    assert hex_to_ass("#FFD400") == "&H0000D4FF&" and hex_to_ass("bad") == "&H00FFFF&"
+    top = generate_styled_ass(WORD_SEGMENTS, 10.0, 20.0, 606, 1080, position="top", size=1.5,
+                              highlight="#FF0000", uppercase=False)
+    style = next(line for line in top.splitlines() if line.startswith("Style:")).split(",")
+    assert style[18] == "8"                                   # top alignment
+    assert int(style[2]) > round(1080 * 0.052)                # bigger font
+    assert r"{\c&H000000FF&}Plan{\r}" in top                # red highlight, original case
+    clean = generate_styled_ass(WORD_SEGMENTS, 10.0, 20.0, 1920, 1080, mode="clean")
+    dialogues = [line for line in clean.splitlines() if line.startswith("Dialogue:")]
+    assert len(dialogues) == 2 and r"\c" not in clean        # one line per phrase, no highlight
