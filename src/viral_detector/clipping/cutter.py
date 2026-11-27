@@ -1,4 +1,4 @@
-"""Cutting moments into clip files with FFmpeg, plus captions, square crops and metadata."""
+"""Cutting moments into clip files with FFmpeg, plus captions, vertical (face-tracked) crops and metadata."""
 import bisect
 import json
 import logging
@@ -8,10 +8,13 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
+import cv2
+
 from ..config import DetectionConfig, ViralityTier
 from ..media.probe import probe_video
 from ..models import ViralMoment
 from .captions import generate_ass, generate_srt
+from .reframe import choose_subject, crop_size, crop_x_expression, plan_crop_path
 
 logger = logging.getLogger(__name__)
 
@@ -95,7 +98,7 @@ class VideoCutter:
     def cut_moments(self, video_path: Path, moments: list[ViralMoment],
                     transcript: list[dict] | None = None) -> list[Path]:
         """Cut one clip per moment into <output>/<video>/<tier>/. Sets moment.clip_path,
-        square_path and srt_path. Returns all files created."""
+        vertical_path and srt_path. Returns all files created."""
         video = Path(video_path).resolve()
         if not moments:
             return []
@@ -123,10 +126,10 @@ class VideoCutter:
             if self.config.add_captions and transcript:
                 self._captions(m, out, transcript, start, end)
             if self.config.vertical_export:
-                square = self.crop_to_square(out)
-                if square:
-                    m.square_path = str(square)
-                    created.append(square)
+                vertical = self.make_vertical(out)
+                if vertical:
+                    m.vertical_path = str(vertical)
+                    created.append(vertical)
             self._write_metadata(m, video.stem, out, start, end)
 
         logger.info(f"Created {sum(ok)}/{len(jobs)} clips in {base}")
@@ -190,19 +193,133 @@ class VideoCutter:
         finally:
             ass.unlink(missing_ok=True)
 
-    def crop_to_square(self, clip: Path) -> Path | None:
-        """Center-crop to 1:1."""
+    # ------------------------------------------------------------ vertical
+    _face_cascade = None
+
+    @classmethod
+    def _cascade(cls):
+        if cls._face_cascade is None:
+            cls._face_cascade = cv2.CascadeClassifier(
+                cv2.data.haarcascades + "haarcascade_frontalface_default.xml")  # type: ignore[attr-defined]
+        return cls._face_cascade
+
+    _pose_model = None
+    _pose_lock = threading.Lock()
+
+    def _detect_people(self, frames: list):
+        """Per frame: (person boxes, head boxes) from YOLOv8-pose, or None if unavailable.
+
+        Head position comes from the nose/eye/ear keypoints, which works in profile too
+        (where a frontal face detector fails) and when someone leans out of their box centre.
+        """
+        try:
+            from ultralytics import YOLO
+
+            from ..detectors.base import cuda_available
+            with VideoCutter._pose_lock:
+                if VideoCutter._pose_model is None:
+                    VideoCutter._pose_model = YOLO("yolov8n-pose.pt")
+                model = VideoCutter._pose_model
+        except Exception as e:
+            logger.info(f"Pose model unavailable ({e}); tracking with face detection only")
+            return None
+        device = 0 if self.config.use_gpu and cuda_available() else "cpu"
+        out = []
+        for i in range(0, len(frames), 16):
+            with VideoCutter._pose_lock:
+                preds = model(frames[i:i + 16], conf=0.4, verbose=False, device=device)
+            for res in preds:
+                persons, heads = [], []
+                if res.boxes is not None and len(res.boxes):
+                    boxes = res.boxes.xyxy.cpu().numpy()
+                    kp = res.keypoints
+                    kpts = kp.xy.cpu().numpy() if kp is not None else None
+                    kconf = kp.conf.cpu().numpy() if kp is not None and kp.conf is not None else None
+                    for j, b in enumerate(boxes):
+                        persons.append(tuple(map(float, b)))
+                        if kpts is not None and kconf is not None:
+                            pts = kpts[j][:5][kconf[j][:5] > 0.5]   # nose, eyes, ears
+                            if len(pts):
+                                hx, hy = float(pts[:, 0].mean()), float(pts[:, 1].mean())
+                                heads.append((hx - 4, hy - 4, hx + 4, hy + 4))
+                out.append((persons, heads))
+        return out
+
+    def track_subject(self, clip: Path, interval: float = 0.5) -> list[tuple[float, float | None]]:
+        """(time, x of the main speaker in source pixels, or None) every `interval` seconds."""
+        cap = cv2.VideoCapture(str(clip))
+        times, frames = [], []
+        scale, width = 1.0, 0
+        try:
+            fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+            step = max(1, round(fps * interval))
+            idx = 0
+            while True:
+                if idx % step == 0:
+                    ok, frame = cap.read()
+                    if not ok:
+                        break
+                    h, width = frame.shape[:2]
+                    scale = min(1.0, 640 / width)
+                    frames.append(cv2.resize(frame, (int(width * scale), int(h * scale))))
+                    times.append(idx / fps)
+                elif not cap.grab():
+                    break
+                idx += 1
+        finally:
+            cap.release()
+        if not frames:
+            return []
+
+        people = self._detect_people(frames)
+        cascade = self._cascade()
+        samples: list[tuple[float, float | None]] = []
+        prev = None
+        for i, (t, small) in enumerate(zip(times, frames)):
+            persons, heads = people[i] if people else ([], [])
+            if heads:
+                faces = heads   # pose keypoints beat Haar: they work in profile too
+            else:
+                gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+                min_side = max(24, int(gray.shape[0] * 0.08))
+                faces = [(x, y, x + w, y + h) for x, y, w, h in cascade.detectMultiScale(
+                    gray, scaleFactor=1.1, minNeighbors=6, minSize=(min_side, min_side))]
+            x = choose_subject(persons, faces, prev * scale if prev is not None else None, small.shape[1])
+            if x is not None:
+                prev = x / scale
+            samples.append((t, prev if x is not None else None))
+        return samples
+
+    def make_vertical(self, clip: Path) -> Path | None:
+        """Crop a clip to `vertical_aspect` (9:16 by default), following the speaker's face."""
         info = probe_video(clip, self.config.ffprobe_path)
-        size = min(info.width, info.height) // 2 * 2   # libx264 needs even dimensions
-        if size <= 0:
+        if info.width <= 0 or info.height <= 0:
             logger.error(f"Cannot read dimensions of {clip.name}")
             return None
-        out = clip.with_name(clip.stem + "_square.mp4")
-        cmd = self._ffmpeg + ["-i", str(clip), "-vf",
-                              f"crop={size}:{size}:{(info.width - size) // 2}:{(info.height - size) // 2}",
-                              "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-c:a", "copy", str(out)]
+        aspect = self.config.vertical_aspect
+        cw, ch = crop_size(info.width, info.height, aspect)
+        if (cw, ch) == (info.width, info.height):
+            logger.info(f"{clip.name} is already {aspect}; skipping vertical export")
+            return None
+
+        x_expr = f"{(info.width - cw) / 2:.1f}"
+        if self.config.vertical_tracking and cw < info.width:
+            samples = self.track_subject(clip)
+            found = sum(1 for _, c in samples if c is not None)
+            if found:
+                path = plan_crop_path(samples, info.width, cw)
+                x_expr = crop_x_expression(path)
+                logger.debug(f"{clip.name}: subject in {found}/{len(samples)} samples, {len(path)} camera keypoints")
+            else:
+                logger.info(f"{clip.name}: no people found, using centre crop")
+
+        suffix = {"9:16": "vertical", "4:5": "portrait", "1:1": "square"}[aspect]
+        out = clip.with_name(f"{clip.stem}_{suffix}.mp4")
+        vf = f"crop=w={cw}:h={ch}:x='{x_expr}':y={(info.height - ch) // 2}"
+        cmd = self._ffmpeg + ["-i", str(clip), "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+                              "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", str(out)]
         r = _run(cmd, timeout=600)
         if r.returncode != 0:
-            logger.error(f"Square crop failed: {r.stderr.strip()[-300:]}")
+            logger.error(f"Vertical export failed for {clip.name}: {r.stderr.strip()[-300:]}")
             return None
         return out

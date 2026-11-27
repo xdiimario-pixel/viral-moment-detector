@@ -46,7 +46,9 @@ def _add_common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--max-clip", type=float, default=60.0, help="Maximum clip length in seconds")
     p.add_argument("--max-moments", type=int, default=20, help="Maximum clips per video")
     p.add_argument("--captions", choices=["srt", "burn"], help="Write .srt files or burn captions into clips")
-    p.add_argument("--square", action="store_true", help="Also export 1:1 square clips")
+    p.add_argument("--vertical", nargs="?", const="9:16", choices=["9:16", "4:5", "1:1"],
+                   help="Also export vertical clips (default 9:16) that follow the speaker's face")
+    p.add_argument("--no-tracking", action="store_true", help="Vertical clips use a fixed centre crop")
     p.add_argument("--no-cut", action="store_true", help="Only analyze; don't write clips")
     p.add_argument("--ml-model", help="Path to a trained viral_model.pkl")
     p.add_argument("--config", type=Path, help="JSON file with extra DetectionConfig fields")
@@ -82,7 +84,8 @@ def build_config(args: argparse.Namespace, watch_folder: Path) -> DetectionConfi
         content_profile=ContentProfile(args.profile) if args.profile else None,
         max_clip_duration=args.max_clip, max_moments=args.max_moments,
         add_captions=bool(args.captions), caption_export_srt=args.captions == "srt",
-        vertical_export=args.square, ml_model_path=args.ml_model, enable_profiling=args.profiling,
+        vertical_export=bool(args.vertical), vertical_aspect=args.vertical or "9:16",
+        vertical_tracking=not args.no_tracking, ml_model_path=args.ml_model, enable_profiling=args.profiling,
         **extra,
     )
     if args.methods:

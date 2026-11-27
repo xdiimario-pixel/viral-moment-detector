@@ -43,3 +43,12 @@ def test_cli_methods_override(tmp_path):
 def test_cli_requires_command():
     with pytest.raises(SystemExit):
         build_parser().parse_args([])
+
+
+def test_cli_vertical_options(tmp_path):
+    parse = build_parser().parse_args
+    cfg = build_config(parse(["batch", "-i", str(tmp_path), "--vertical"]), tmp_path)
+    assert cfg.vertical_export and cfg.vertical_aspect == "9:16" and cfg.vertical_tracking
+    cfg = build_config(parse(["batch", "-i", str(tmp_path), "--vertical", "4:5", "--no-tracking"]), tmp_path)
+    assert cfg.vertical_aspect == "4:5" and not cfg.vertical_tracking
+    assert not build_config(parse(["batch", "-i", str(tmp_path)]), tmp_path).vertical_export

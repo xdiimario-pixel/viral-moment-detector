@@ -36,5 +36,5 @@ class ViralMoment:
     explanations: list[str] = field(default_factory=list)
     # Filled in by VideoCutter
     clip_path: str | None = None
-    square_path: str | None = None
+    vertical_path: str | None = None
     srt_path: str | None = None

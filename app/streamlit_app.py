@@ -65,7 +65,9 @@ with st.sidebar:
         max_clip = st.slider("Maximum clip length (s)", 10, 300, 60, 5)
         max_moments = st.slider("Maximum clips per video", 1, 50, 10)
         captions = st.checkbox("Write .srt captions", value=False)
-        square = st.checkbox("Also export square (1:1) clips", value=False)
+        vertical = st.checkbox("Also export vertical clips (TikTok / Reels / Shorts)", value=True)
+        aspect = st.radio("Format", ["9:16", "4:5", "1:1"], horizontal=True, disabled=not vertical)
+        tracking = st.checkbox("Follow the speaker's face", value=True, disabled=not vertical)
 
     ffmpeg, ffprobe = find_tool("ffmpeg"), find_tool("ffprobe")
     if not (ffmpeg.exists() or shutil.which(str(ffmpeg))):
@@ -94,7 +96,8 @@ with tab_run:
             processing_mode=mode, use_gpu=use_gpu,
             content_profile=None if profile == "auto" else ContentProfile(profile),
             max_clip_duration=float(max_clip), max_moments=max_moments,
-            add_captions=captions, caption_export_srt=True, vertical_export=square,
+            add_captions=captions, caption_export_srt=True, vertical_export=vertical,
+            vertical_aspect=aspect, vertical_tracking=tracking,
         )
         progress = st.progress(0.0, text="Starting...")
         with st.status(f"Processing {video.name}...", expanded=True) as status:
@@ -140,8 +143,14 @@ with tab_results:
                         st.caption("Signals: " + " · ".join(
                             f"{k} {v:.0f}" for k, v in sorted(m.method_scores.items(), key=lambda x: -x[1])))
                 if m.clip_path and Path(m.clip_path).exists():
-                    st.video(m.clip_path)
-                    st.code(m.clip_path, language=None)
+                    if m.vertical_path and Path(m.vertical_path).exists():
+                        wide, tall = st.columns([16, 6])
+                        wide.video(m.clip_path)
+                        tall.video(m.vertical_path)
+                        st.code(f"{m.clip_path}\n{m.vertical_path}", language=None)
+                    else:
+                        st.video(m.clip_path)
+                        st.code(m.clip_path, language=None)
                     if m.srt_path and Path(m.srt_path).exists():
                         with st.expander("📝 Captions"):
                             for ts, text in parse_srt(Path(m.srt_path).read_text(encoding="utf-8")):

@@ -137,7 +137,8 @@ class DetectionConfig:
         "bordercolor": "black", "borderw": "1", "alignment": "2"
     })
     vertical_export: bool = False
-    vertical_aspect: str = "1:1"
+    vertical_aspect: str = "9:16"          # 9:16 (Shorts/Reels/TikTok), 4:5 or 1:1
+    vertical_tracking: bool = True         # follow the speaker's face instead of a centre crop
 
     # Resource control
     max_detector_workers: int = 4
@@ -255,6 +256,8 @@ class DetectionConfig:
         a, b = self.tier_a_fraction, self.tier_b_fraction
         if not (0 < a and 0 <= b and a + b <= 1):
             raise ValueError("tier fractions must be positive and sum to at most 1")
+        if self.vertical_aspect not in ("9:16", "4:5", "1:1"):
+            raise ValueError(f"vertical_aspect must be 9:16, 4:5 or 1:1, got {self.vertical_aspect!r}")
         if self.timeline_step <= 0:
             raise ValueError("timeline_step must be > 0")
         if not (0 <= self.moment_percentile <= 100):

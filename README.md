@@ -15,7 +15,8 @@ $ viral-detector analyze podcast.mp4 --gpu --captions srt
 - **Multi-signal detection:** loudness spikes, motion (optical flow), scene cuts, facial emotion (DeepFace), objects (YOLOv8), and transcript cues (shocking statements, emotional language, arguments). Full mode adds CLIP scene understanding, a humor classifier and LLM re-scoring.
 - **Timeline fusion:** every detector becomes a curve on a 0.5 s grid. Curves are weighted (per content profile), fused, and thresholded *relative to the video itself*, so separate highlights stay separate.
 - **Natural cut points:** Whisper word timestamps are regrouped into real sentences, so clips start and end on sentence boundaries. Long moments are split at pauses, never longer than your limit.
-- **Ready-to-post output:** ranked A/B/C tiers, `.srt` or burned-in captions, optional 1:1 square crops, and per-clip JSON with scores and explanations.
+- **Vertical clips that follow the speaker:** 9:16 (or 4:5 / 1:1) exports for TikTok, Reels and Shorts. YOLOv8-pose finds each person's head (it works in profile too), and a smoothed virtual camera ignores small movements, pans when the speaker drifts, and cuts instantly when the shot changes.
+- **Ready-to-post output:** ranked A/B/C tiers, `.srt` or burned-in captions, and per-clip JSON with scores and explanations.
 - **Three ways to run it:** a Streamlit dashboard, a CLI, and a folder watcher that processes new videos as they arrive.
 - **Robust by design:** a missing optional model disables only that detector, and the error is reported in the results instead of crashing the run.
 
@@ -34,6 +35,7 @@ flowchart LR
     TL --> R[Refine to sentences<br/>split ≤ max length]
     R --> RK[Rank<br/>agreement boost · hook · pattern memory]
     RK --> C[FFmpeg cutter<br/>clips · captions · JSON]
+    C --> VR[Vertical reframe<br/>pose tracking → smooth crop path]
 ```
 
 1. **Decode once.** One `FrameProvider` thread decodes the video and feeds sampled frames to each visual detector through bounded queues. If a detector fails, it is cut off so the others never stall.
@@ -42,6 +44,7 @@ flowchart LR
 4. **Refine.** Each region grows to the nearest sentence boundaries (bounded), overlaps are merged, and anything longer than `max_clip_duration` is split at the longest pause.
 5. **Rank.** The score is 0.6 × peak + 0.4 × mean, boosted when several detectors agree strongly. An optional XGBoost model and cross-video pattern memory can adjust it further. Tiers are relative: top 20% A, next 40% B, rest C.
 6. **Cut.** Clips that start on a keyframe are stream-copied losslessly; the rest are re-encoded for frame accuracy.
+7. **Reframe** ([`clipping/reframe.py`](src/viral_detector/clipping/reframe.py)). For vertical exports, the clip is sampled every 0.5 s. YOLOv8-pose finds people and their heads, the tracker sticks with the current speaker, and the positions become a crop path: small movements are ignored, drifts become smooth pans, and shot changes become hard cuts. The path is compiled into a single FFmpeg `crop` expression, so there's one encode pass.
 
 ## Modes
 
@@ -60,7 +63,8 @@ Measured on an 82 s test video, GTX 1650 (4 GB), warm model cache:
 | Mode | Time | Notes |
 |---|---|---|
 | fast | ~20 s | CPU-bound decoding |
-| balanced | ~35–45 s | Whisper and YOLO on GPU; DeepFace runs on CPU (TensorFlow has no Windows GPU support) |
+| balanced | ~20 s | Whisper and YOLO on GPU. Face emotion runs on face crops only, and TensorFlow loads in the background (it was ~40 s before) |
+| + `--vertical` | +5–15 s per clip | pose tracking on GPU + one x264 encode |
 
 GPU transcription needs a PyTorch build whose cuDNN is at least as new as faster-whisper's (9.10), e.g. the `cu126` wheels. With an older PyTorch, Whisper automatically runs on the CPU instead.
 
@@ -101,10 +105,11 @@ Pick an input folder and a video, choose a mode, and click **Analyze**. Results 
 ### Command line
 
 ```bash
-viral-detector analyze talk.mp4 interview.mov -o clips/ --gpu --captions srt
+viral-detector analyze talk.mp4 interview.mov -o clips/ --gpu --captions srt --vertical
 viral-detector batch  -i ~/Videos/inbox -o clips/ --mode fast       # every video in a folder, once
 viral-detector watch  -i ~/Videos/inbox -o clips/ --profile podcast # keep watching for new files
 viral-detector add-hook "here's the crazy part"                     # custom hook phrase
+viral-detector analyze talk.mp4 --vertical 4:5 --no-tracking       # 4:5 centre crop instead of 9:16 tracking
 viral-detector analyze talk.mp4 --methods audio shocking --no-cut   # pick detectors, analyze only
 ```
 
@@ -131,6 +136,7 @@ clips/
     ├── report.json              # summary + every moment
     ├── A/
     │   ├── podcast_A_001.mp4
+    │   ├── podcast_A_001_vertical.mp4   # with --vertical (9:16, follows the speaker)
     │   ├── podcast_A_001.srt    # with --captions srt
     │   └── podcast_A_001.json   # score, timing, per-detector scores, explanations
     ├── B/ …
@@ -161,7 +167,7 @@ clips/
 │   ├── media/                    # probe, audio extraction, frame fan-out, transcription, file discovery
 │   ├── detectors/                # audio, visual, speech, hook, narrative + registry
 │   ├── scoring/                  # timeline fusion, pattern memory, optional ML model
-│   └── clipping/                 # FFmpeg cutter, SRT/ASS captions
+│   └── clipping/                 # FFmpeg cutter, SRT/ASS captions, vertical reframing
 ├── tests/                        # unit tests for the pure logic (numpy only)
 ├── scripts/                      # Windows setup and launcher
 └── pyproject.toml
@@ -171,7 +177,7 @@ clips/
 
 ```bash
 pip install -e .[dev]
-pytest                 # 40+ unit tests: scoring, captions, transcript regrouping, config, CLI, DSP
+pytest                 # 55 unit tests: scoring, reframing, captions, transcript regrouping, config, CLI, DSP
 ruff check src tests app
 ```
 
@@ -182,14 +188,16 @@ CI runs lint and tests on Python 3.10–3.12 for every push.
 - **No ground truth yet.** Detector weights and thresholds are hand-tuned. "Viral" isn't measured against real audience data, so treat scores as a ranking within one video, not an absolute prediction.
 - The speech detectors are keyword and sentiment based; sarcasm and subtle humor are missed outside full mode.
 - Transcription is English by default (`whisper_language=None` auto-detects).
-- Square export is a center crop, not speaker-tracking reframing.
+- Face emotion uses OpenCV's frontal face detector, so faces in strong profile aren't analysed (reframing uses pose keypoints and isn't affected).
+- Reframing follows the largest or current person; it doesn't yet know *who is speaking* when two people share the frame.
 
 ## Roadmap
 
 - [ ] Evaluation set using real audience retention data (e.g. YouTube "most replayed"), with precision@k against baselines
 - [ ] Learn fusion weights from that data instead of hand-tuning
 - [ ] LLM scoring of transcript windows with structured output
-- [ ] Speaker-tracking 9:16 reframing
+- [x] Speaker-following 9:16 reframing
+- [ ] Active-speaker detection (lip movement / audio direction) for two-person shots
 - [ ] Docker image
 
 ## License
