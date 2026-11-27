@@ -52,12 +52,18 @@ class MomentAnalyzer:
         self.ai_judge_status: str | None = None
         self.detector_errors: dict[str, str] = {}
         self.detector_times: dict[str, float] = {}
+        self.last_timeline: dict | None = None   # compact score curve of the last video (for charts)
 
     # ------------------------------------------------------------------ public
-    def analyze_video(self, video_path: Path) -> tuple[list[ViralMoment], list[dict] | None]:
-        """Returns (moments ranked best-first, transcript or None)."""
+    def analyze_video(self, video_path: Path, progress=None) -> tuple[list[ViralMoment], list[dict] | None]:
+        """Returns (moments ranked best-first, transcript or None).
+        `progress(fraction, message)` is called at each stage (optional)."""
+        def stage(frac: float, msg: str) -> None:
+            if progress:
+                progress(frac, msg)
+
         video = Path(video_path).resolve()
-        self.detector_errors, self.detector_times = {}, {}
+        self.detector_errors, self.detector_times, self.last_timeline = {}, {}, None
         self.detectors = self._select_detectors()
 
         info = probe_video(video, self.config.ffprobe_path)
@@ -72,6 +78,7 @@ class MomentAnalyzer:
                     f"{[d.method.value for d in self.detectors]}")
 
         events: Events = defaultdict(list)
+        stage(0.1, "Transcribing and detecting (audio, video, AI judge)")
         self._run_detectors(video, info.fps, info.frame_count, events)
         transcript = self._transcript(video)
         self._run_hook(video, events, transcript, info.duration)
@@ -81,7 +88,9 @@ class MomentAnalyzer:
             logger.warning("No detector produced any events")
             return [], transcript
 
-        moments, _ = detect_moments(events, info.duration, transcript, self.config)
+        stage(0.6, "Ranking moments")
+        moments, timeline = detect_moments(events, info.duration, transcript, self.config)
+        self.last_timeline = timeline.compact()
         self._rank(video, moments, events)
         moments.sort(key=lambda m: m.combined_score, reverse=True)
         moments = moments[: self.config.max_moments]
@@ -95,6 +104,7 @@ class MomentAnalyzer:
                 m.explanations = [f"AI: {verdict[0]}"] + [e for e in m.explanations
                                                           if e != EXPLANATIONS["llm_judge"]]
         if judge and transcript and moments:
+            stage(0.68, "Writing titles and hashtags")
             self._write_copy(judge, moments, transcript)
         logger.info(f"Found {len(moments)} moments")
         return moments, transcript

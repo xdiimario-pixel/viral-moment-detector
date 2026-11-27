@@ -28,6 +28,7 @@ class PipelineResult:
     detector_times: dict[str, float]
     elapsed_sec: float
     finished_at: str = field(default_factory=lambda: datetime.now().isoformat(timespec="seconds"))
+    timeline: dict | None = None   # compact score curve (Timeline.compact) for the dashboard chart
 
     @property
     def clips_created(self) -> int:
@@ -61,7 +62,8 @@ class PipelineResult:
             d["tier"] = m.tier.value
             moments.append(d)
         path.parent.mkdir(parents=True, exist_ok=True)
-        data = {"summary": self.summary(), "moments": moments, "transcript": self.transcript}
+        data = {"summary": self.summary(), "moments": moments, "timeline": self.timeline,
+                "transcript": self.transcript}
         path.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
 
 
@@ -82,7 +84,7 @@ def load_report(path: Path) -> PipelineResult:
     clips = [Path(m.clip_path) for m in moments if m.clip_path]
     return PipelineResult(video, moments, data.get("transcript"), clips, s.get("detector_errors", {}),
                           s.get("detector_times_sec", {}), float(s.get("processing_time_sec", 0.0)),
-                          finished_at=s.get("finished_at", ""))
+                          finished_at=s.get("finished_at", ""), timeline=data.get("timeline"))
 
 
 def list_reports(output_folder: Path) -> list[Path]:
@@ -112,14 +114,15 @@ class ViralPipeline:
         start = time.perf_counter()
         try:
             report(0.05, f"Analyzing {video.name}")
-            moments, transcript = self.analyzer.analyze_video(video)
+            moments, transcript = self.analyzer.analyze_video(video, progress=report)
             report(0.75, f"Found {len(moments)} moments")
             clips: list[Path] = []
             if cut and moments:
-                report(0.8, "Cutting clips")
+                report(0.8, "Cutting clips, vertical versions and captions")
                 clips = self.cutter.cut_moments(video, moments, transcript)
             result = PipelineResult(video, moments, transcript, clips, dict(self.analyzer.detector_errors),
-                                    dict(self.analyzer.detector_times), time.perf_counter() - start)
+                                    dict(self.analyzer.detector_times), time.perf_counter() - start,
+                                    timeline=self.analyzer.last_timeline)
             result.write_report(self.config.output_folder / video.stem / REPORT_NAME)
             report(1.0, f"Done: {result.clips_created}/{len(moments)} clips in {result.elapsed_sec:.0f}s")
             return result

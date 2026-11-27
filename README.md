@@ -20,7 +20,7 @@ $ viral-detector analyze podcast.mp4 --gpu --vertical --captions burn
 - **Vertical clips that follow the speaker:** 9:16 (or 4:5 / 1:1) exports for TikTok, Reels and Shorts. YOLOv8-pose finds each person's head (it works in profile too), and a smoothed virtual camera ignores small movements, pans when the speaker drifts, and cuts instantly when the shot changes.
 - **Honest tiers:** a moment needs several independent signals agreeing (and a minimum absolute score) to reach Tier A, so a calm video yields B/C clips, or none, instead of always an "A".
 - **Ready to post:** for every clip, an **AI-written title and hashtags**, plus **bold TikTok-style captions burned in with the spoken word highlighted** (sized separately for the wide and vertical versions), an `.srt` file and JSON metadata.
-- **A dashboard that stays responsive:** upload videos, queue several to **process in the background**, reopen **any past result**, mark clips ✅ keep / ❌ reject, **nudge a clip's start/end and re-cut it** (wide, vertical and captions together), and download the keepers as one ZIP.
+- **A dashboard built for reviewing:** background jobs with a live step tracker, a clickable **virality timeline** of the whole video, a grid of **clip cards** (vertical preview, tier badge, AI title, hashtags, one-click keep/reject), a "why this clip" chart, **re-cut** with new start/end, past results, and ZIP download.
 - **Three ways to run it:** a Streamlit dashboard, a CLI, and a folder watcher that processes new videos as they arrive.
 - **Robust by design:** a missing optional model disables only that detector, and the error is reported in the results instead of crashing the run.
 
@@ -121,7 +121,15 @@ If FFmpeg isn't on your `PATH`, set `FFMPEG_PATH` and `FFPROBE_PATH` to the exec
 streamlit run app/streamlit_app.py           # or scripts\run_dashboard.bat on Windows
 ```
 
-Upload a video (or pick one from the input folder), choose your settings and click **Analyze in background**. Jobs run one at a time on a worker thread while a live panel shows progress, so you can queue more videos or review earlier results meanwhile. The **Results** tab lists every past analysis in the output folder. Each clip shows its AI title and hashtags (with a copy button), the AI's verdict, the wide and vertical clips, and captions. Mark clips ✅ Keep or ❌ Reject (saved to `review.json`), adjust start/end and **Re-cut**, and download the kept clips as a ZIP. Uploads up to 4 GB are allowed (see `.streamlit/config.toml`).
+A dark-themed dashboard, built to review clips fast:
+
+- **Analyze:** drop in videos and click **Analyze**. Jobs run in the background, one at a time; each shows a live step tracker (Load → Detect → Rank → Titles → Cut → Done) while the page stays usable, so you can queue more or review earlier results.
+- **Virality timeline:** the score curve of the whole video with every clip shaded by tier. Click a clip on the timeline to focus it, double-click to reset.
+- **Clip cards:** a grid of cards, each with the vertical clip playing inline, a tier badge and score, the AI title, hashtag chips, and one-click ✅ Keep / ❌ Reject (saved to `review.json`).
+- **Details per clip:** the AI's verdict, a "why this clip" chart of the signals that fired, a copy box for the title and hashtags, the wide version, captions, and start/end fields to **re-cut** the clip (wide, vertical and captions together).
+- **Past results:** every analysis in the output folder can be reopened, filtered (to review / kept / not rejected) and downloaded as a ZIP.
+
+Uploads up to 4 GB are allowed; the theme lives in `.streamlit/config.toml`.
 
 ### Command line
 
@@ -207,7 +215,7 @@ clips/
 
 ```bash
 pip install -e .[dev]
-pytest                 # 86 unit tests: scoring and tiers, AI judge and titles (fake Ollama), captions, reframing, jobs, review/ZIP, reports, config, CLI
+pytest                 # 89 unit tests: scoring and tiers, AI judge and titles (fake Ollama), captions, reframing, jobs and stages, review/ZIP, reports, config, CLI
 ruff check src tests app
 ```
 

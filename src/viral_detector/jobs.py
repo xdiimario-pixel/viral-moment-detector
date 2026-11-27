@@ -21,6 +21,18 @@ logger = logging.getLogger(__name__)
 
 QUEUED, RUNNING, DONE, FAILED = "queued", "running", "done", "failed"
 
+# (label, progress fraction at which the stage starts) -- matches the pipeline's progress calls
+STAGES = [("Load", 0.0), ("Detect", 0.1), ("Rank", 0.6), ("Titles", 0.68), ("Cut", 0.75), ("Done", 1.0)]
+
+
+def stage_index(progress: float) -> int:
+    """Index into STAGES of the stage a job at `progress` is in."""
+    current = 0
+    for i, (_label, start) in enumerate(STAGES):
+        if progress >= start:
+            current = i
+    return current
+
 
 @dataclass
 class Job:

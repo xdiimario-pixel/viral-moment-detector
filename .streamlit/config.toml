@@ -4,3 +4,11 @@ maxUploadSize = 4096
 
 [browser]
 gatherUsageStats = false
+
+[theme]
+base = "dark"
+primaryColor = "#7F77DD"
+backgroundColor = "#0F1117"
+secondaryBackgroundColor = "#1A1D27"
+textColor = "#E6E6EA"
+font = "sans serif"

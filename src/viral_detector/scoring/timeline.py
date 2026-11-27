@@ -43,6 +43,15 @@ class Timeline:
         i1 = max(i0 + 1, self.idx(end))
         return slice(i0, i1)
 
+    def compact(self, max_points: int = 600) -> dict:
+        """Small JSON-able version of the fused curve for charts: at most `max_points` values,
+        each the max of the bins it covers (so short spikes survive downsampling)."""
+        n = len(self.fused)
+        group = max(1, -(-n // max_points))   # ceil division
+        values = [round(float(self.fused[i:i + group].max()), 1) for i in range(0, n, group)]
+        return {"step": round(self.step * group, 3), "duration": round(self.duration, 2),
+                "threshold": round(self.threshold, 1), "values": values}
+
 
 def _box_smooth(arr: np.ndarray, bins: int) -> np.ndarray:
     if bins <= 1 or len(arr) == 0:
