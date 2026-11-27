@@ -1,14 +1,35 @@
-venv/
+# Python
 __pycache__/
-*.pyc
-*.pkl
-*.wav
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+
+# Environments
+venv/
+.venv/
 .env
+
+# Editors
 .idea/
 .vscode/
-*.out.json
-test_out.mp4
-yolov8n.pt
+
+# Models and generated data
+*.pt
+*.pkl
+*.wav
+*.log
 viral_hooks.json
-detectors_backup.py
-smoke_test_out.json
+viral_patterns.json
+.processed_videos.json
+
+# Local media / outputs
+*.mp4
+*.mov
+*.mkv
+*.avi
+*.webm
+output/
+outputs/

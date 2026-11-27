@@ -1,304 +1,197 @@
-# 🔥 Viral Moment Detector Pro
+# 🔥 Viral Moment Detector
 
-AI-powered video intelligence that automatically discovers, scores, and extracts high-engagement moments from long-form content.
+Finds the most engaging moments in long videos (podcasts, interviews, streams, reactions) and cuts them into ready-to-post clips, with captions and a short explanation of *why* each moment was picked.
 
-Designed for creators, editors, agencies, and content automation workflows.
-
----
-
-## 🎯 What It Does
-
-Viral Moment Detector Pro analyzes video content using multiple AI detectors and engagement signals to identify moments most likely to capture audience attention.
-
-The system assigns every detected moment a score and automatically categorizes clips into:
-
-| Tier      | Meaning                         |
-| --------- | ------------------------------- |
-| 🏆 A Tier | Highly viral potential          |
-| ⭐ B Tier  | Strong engagement potential     |
-| 📌 C Tier | Notable moments worth reviewing |
-
-The final result is a collection of ranked highlight clips with detailed metadata explaining exactly why each clip was selected.
-
----
-
-# 🧠 Detection Pipeline
-
-The system combines multiple independent detectors:
-
-### Audio Analysis
-
-* Audio energy spikes
-* Loudness changes
-* Excitement detection
-
-### Motion Analysis
-
-* Rapid movement detection
-* Action intensity scoring
-* Optical flow analysis
-
-### Scene Analysis
-
-* Scene transition detection
-* Visual change tracking
-
-### Emotion Detection
-
-* Face emotion recognition
-* Excitement indicators
-* Reaction moments
-
-### Object Detection
-
-* Person detection
-* Object presence tracking
-* Context awareness
-
-### Speech Intelligence
-
-* Joke detection
-* Emotional statements
-* Arguments and conflict
-* Surprising statements
-* Viral trigger phrases
-
-### Advanced AI Analysis (Full Mode)
-
-* CLIP visual understanding
-* Narrative understanding
-* Context-aware scoring using Phi-3
-
----
-
-# ⚡ Analysis Modes
-
-## Fast Mode
-
-Optimized for speed.
-
-Includes:
-
-* Audio Energy
-* Motion Detection
-* Scene Change Detection
-
-Best for:
-
-* Quick previews
-* Large batches
-* Low-end hardware
-
----
-
-## Balanced Mode
-
-Recommended mode.
-
-Includes:
-
-* Everything from Fast Mode
-* Face Emotion Detection
-* Object Detection
-* Speech Analysis
-
-Best for:
-
-* Most creators
-* Daily use
-* High-quality results
-
----
-
-## Full Mode
-
-Maximum analysis quality.
-
-Includes:
-
-* Everything from Balanced Mode
-* CLIP Video Understanding
-* Narrative Analysis (Phi-3)
-
-Best for:
-
-* Production workflows
-* Research
-* Maximum detection accuracy
-
----
-
-# ✂️ Smart Clip Generation
-
-Detected moments are automatically refined using:
-
-* Sentence-aware clipping
-* Dynamic gap merging
-* Context preservation
-* Boundary optimization
-
-This prevents awkward cuts and creates clips that feel natural when viewed independently.
-
----
-
-# 📊 Output
-
-Each generated clip includes:
-
-```json
-{
-  "tier": "A",
-  "score": 94.3,
-  "start_time": 125.2,
-  "end_time": 148.9,
-  "detectors": {
-    "audio": 0.92,
-    "speech": 0.87,
-    "emotion": 0.90
-  }
-}
-```
-
-Generated outputs:
-
-* Ranked highlight clips
-* Viral score reports
-* JSON metadata
-* Detector contribution breakdowns
-
----
-
-# 🖥️ Dashboard
-
-Streamlit dashboard included.
-
-Features:
-
-* Video upload
-* Mode selection
-* Real-time progress tracking
-* Clip preview
-* Score visualization
-* Metadata inspection
-
-Launch:
-
-```bash
-streamlit run app.py
-```
-
----
-
-# 💻 Command Line Usage
-
-Analyze a video once:
-
-```bash
-python app.py --once video.mp4
-```
-
-Batch workflows and automation are supported through CLI execution.
-
----
-
-# 🔔 Notifications
-
-Automatically send high-confidence clips to:
-
-* Discord
-* Slack
-
-Tier A clips can trigger webhook alerts immediately after processing.
-
----
-
-# 📁 Project Structure
+It combines audio, visual and speech signals on a shared timeline, picks the regions where they spike together, snaps the cut points to sentence boundaries, and exports ranked clips with FFmpeg.
 
 ```text
-viral-moment-detector/
-│
-├── viral_detector/
-│   ├── detectors/
-│   ├── analyzers/
-│   ├── scoring/
-│   └── clipping/
-│
-├── app.py
-├── requirements.txt
-└── README.md
+$ viral-detector analyze podcast.mp4 --gpu --captions srt
+   1. [A]   27.2s-  46.2s score  68.5  Sudden audio spike, Rapid motion or action,
+                                       Intense emotional language, Shocking or surprising statement
 ```
 
----
+## Features
 
-# ⚙️ Requirements
+- **Multi-signal detection:** loudness spikes, motion (optical flow), scene cuts, facial emotion (DeepFace), objects (YOLOv8), and transcript cues (shocking statements, emotional language, arguments). Full mode adds CLIP scene understanding, a humor classifier and LLM re-scoring.
+- **Timeline fusion:** every detector becomes a curve on a 0.5 s grid. Curves are weighted (per content profile), fused, and thresholded *relative to the video itself*, so separate highlights stay separate.
+- **Natural cut points:** Whisper word timestamps are regrouped into real sentences, so clips start and end on sentence boundaries. Long moments are split at pauses, never longer than your limit.
+- **Ready-to-post output:** ranked A/B/C tiers, `.srt` or burned-in captions, optional 1:1 square crops, and per-clip JSON with scores and explanations.
+- **Three ways to run it:** a Streamlit dashboard, a CLI, and a folder watcher that processes new videos as they arrive.
+- **Robust by design:** a missing optional model disables only that detector, and the error is reported in the results instead of crashing the run.
 
-Minimum:
+## How it works
 
-* Python 3.10+
-* FFmpeg
-* 8 GB RAM
-
-Recommended:
-
-* 16 GB RAM
-* NVIDIA GPU
-* SSD Storage
-
----
-
-# 🚀 Installation
-
-Clone the repository:
-
-```bash
-git clone https://github.com/xdiimario-pixel/viral-moment-detector.git
-cd viral-moment-detector
+```mermaid
+flowchart LR
+    V[Video] --> P[Probe<br/>ffprobe]
+    V --> A[Audio<br/>ffmpeg → 16 kHz]
+    V --> F[FrameProvider<br/>decode once, fan out]
+    A --> T[Whisper<br/>word timestamps → sentences]
+    A --> AD[Audio energy]
+    F --> VD[Motion · Scenes · Faces · Objects]
+    T --> SD[Shocking · Emotional · Argument]
+    AD & VD & SD --> TL[Timeline fusion<br/>weighted curves, adaptive threshold]
+    TL --> R[Refine to sentences<br/>split ≤ max length]
+    R --> RK[Rank<br/>agreement boost · hook · pattern memory]
+    RK --> C[FFmpeg cutter<br/>clips · captions · JSON]
 ```
 
-Create virtual environment:
+1. **Decode once.** One `FrameProvider` thread decodes the video and feeds sampled frames to each visual detector through bounded queues. If a detector fails, it is cut off so the others never stall.
+2. **Detect.** Each detector emits `(timestamp, score 0–100)` events. Scores are normalized per video (e.g. loudness relative to the video's own loudest 1%).
+3. **Fuse** ([`scoring/timeline.py`](src/viral_detector/scoring/timeline.py)). Events are spread onto a 0.5 s grid per detector, weighted, averaged and smoothed. Moments are the regions at or above the video's 80th percentile (and an absolute floor).
+4. **Refine.** Each region grows to the nearest sentence boundaries (bounded), overlaps are merged, and anything longer than `max_clip_duration` is split at the longest pause.
+5. **Rank.** The score is 0.6 × peak + 0.4 × mean, boosted when several detectors agree strongly. An optional XGBoost model and cross-video pattern memory can adjust it further. Tiers are relative: top 20% A, next 40% B, rest C.
+6. **Cut.** Clips that start on a keyframe are stream-copied losslessly; the rest are re-encoded for frame accuracy.
+
+## Modes
+
+| Mode | Detectors | Whisper | Typical use |
+|---|---|---|---|
+| `fast` | audio energy, motion, scene cuts | none | quick previews, gaming, no speech |
+| `balanced` (default) | + faces, objects, shocking / emotional / argument speech, hook | `base` | podcasts, interviews |
+| `full` | + silence, CLIP, humor model, Phi-3 narrative re-scoring | `small` | best quality, needs a strong machine |
+
+Content profiles (`podcast`, `gaming`, `reaction`) re-weight the detectors.
+
+## Performance
+
+Measured on an 82 s test video, GTX 1650 (4 GB), warm model cache:
+
+| Mode | Time | Notes |
+|---|---|---|
+| fast | ~20 s | CPU-bound decoding |
+| balanced | ~35–45 s | Whisper and YOLO on GPU; DeepFace runs on CPU (TensorFlow has no Windows GPU support) |
+
+GPU transcription needs a PyTorch build whose cuDNN is at least as new as faster-whisper's (9.10), e.g. the `cu126` wheels. With an older PyTorch, Whisper automatically runs on the CPU instead.
+
+The first run downloads model weights (YOLOv8n, Whisper, DeepFace), which adds a few minutes.
+
+## Installation
+
+Requirements: **Python 3.10–3.12**, **FFmpeg**, ~8 GB RAM. An NVIDIA GPU is optional but recommended.
+
+### Windows (one command)
+
+```powershell
+winget install Gyan.FFmpeg
+powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1        # add -Cpu if you have no NVIDIA GPU
+```
+
+### Manual (any OS)
 
 ```bash
 python -m venv venv
+source venv/bin/activate                     # Windows: venv\Scripts\activate
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126   # GPU; omit the URL for CPU
+pip install -r requirements.txt              # installs this package in editable mode
 ```
 
-Activate:
+If FFmpeg isn't on your `PATH`, set `FFMPEG_PATH` and `FFPROBE_PATH` to the executables.
 
-### Windows
+## Usage
+
+### Dashboard
 
 ```bash
-venv\Scripts\activate
+streamlit run app/streamlit_app.py           # or scripts\run_dashboard.bat on Windows
 ```
 
-### Linux / macOS
+Pick an input folder and a video, choose a mode, and click **Analyze**. Results show each moment with a thumbnail, its score and reasons, the clip player and the captions.
+
+### Command line
 
 ```bash
-source venv/bin/activate
+viral-detector analyze talk.mp4 interview.mov -o clips/ --gpu --captions srt
+viral-detector batch  -i ~/Videos/inbox -o clips/ --mode fast       # every video in a folder, once
+viral-detector watch  -i ~/Videos/inbox -o clips/ --profile podcast # keep watching for new files
+viral-detector add-hook "here's the crazy part"                     # custom hook phrase
+viral-detector analyze talk.mp4 --methods audio shocking --no-cut   # pick detectors, analyze only
 ```
 
-Install dependencies:
+Run `viral-detector <command> --help` for all options. `--config settings.json` overrides any [`DetectionConfig`](src/viral_detector/config.py) field, e.g. `{"moment_percentile": 85, "min_clip_duration": 15}`.
+
+### Python
+
+```python
+from pathlib import Path
+from viral_detector import DetectionConfig, ViralPipeline
+
+config = DetectionConfig(watch_folder=Path("in"), output_folder=Path("clips"),
+                         ffmpeg_path=Path("ffmpeg"), ffprobe_path=Path("ffprobe"), use_gpu=True)
+result = ViralPipeline(config).process(Path("in/podcast.mp4"))
+for m in result.moments:
+    print(m.tier.value, round(m.start_time, 1), round(m.end_time, 1), m.explanations, m.clip_path)
+```
+
+## Output
+
+```text
+clips/
+└── podcast/
+    ├── report.json              # summary + every moment
+    ├── A/
+    │   ├── podcast_A_001.mp4
+    │   ├── podcast_A_001.srt    # with --captions srt
+    │   └── podcast_A_001.json   # score, timing, per-detector scores, explanations
+    ├── B/ …
+    └── C/ …
+```
+
+```json
+{
+  "clip": "podcast_A_001.mp4", "tier": "A", "score": 68.51,
+  "start_time": 27.25, "end_time": 46.25, "duration": 19.0, "peak_time": 29.0,
+  "method_scores": {"audio_energy": 100.0, "motion_intensity": 100.0,
+                    "emotional_phrase": 69.75, "shocking_statement": 60.0},
+  "explanations": ["Sudden audio spike", "Rapid motion or action",
+                   "Intense emotional language", "Shocking or surprising statement"]
+}
+```
+
+## Project structure
+
+```text
+├── app/streamlit_app.py          # dashboard (UI only)
+├── src/viral_detector/
+│   ├── pipeline.py               # analyze → rank → cut, shared by every interface
+│   ├── analyzer.py               # runs detectors in parallel, collects events
+│   ├── cli.py · watcher.py       # command line and folder watcher
+│   ├── config.py · models.py     # settings and data types
+│   ├── dsp.py                    # small numpy signal helpers
+│   ├── media/                    # probe, audio extraction, frame fan-out, transcription, file discovery
+│   ├── detectors/                # audio, visual, speech, hook, narrative + registry
+│   ├── scoring/                  # timeline fusion, pattern memory, optional ML model
+│   └── clipping/                 # FFmpeg cutter, SRT/ASS captions
+├── tests/                        # unit tests for the pure logic (numpy only)
+├── scripts/                      # Windows setup and launcher
+└── pyproject.toml
+```
+
+## Development
 
 ```bash
-pip install -r requirements.txt
+pip install -e .[dev]
+pytest                 # 40+ unit tests: scoring, captions, transcript regrouping, config, CLI, DSP
+ruff check src tests app
 ```
 
----
+CI runs lint and tests on Python 3.10–3.12 for every push.
 
-# 🛣️ Planned Features
+## Limitations
 
-* [ ] Multi-video batch processing
-* [ ] Thumbnail generation
-* [ ] Viral title generation
-* [ ] YouTube integration
-* [ ] TikTok optimization profile
-* [ ] Multi-GPU support
-* [ ] Cloud deployment
+- **No ground truth yet.** Detector weights and thresholds are hand-tuned. "Viral" isn't measured against real audience data, so treat scores as a ranking within one video, not an absolute prediction.
+- The speech detectors are keyword and sentiment based; sarcasm and subtle humor are missed outside full mode.
+- Transcription is English by default (`whisper_language=None` auto-detects).
+- Square export is a center crop, not speaker-tracking reframing.
 
----
+## Roadmap
 
-# 📄 License
+- [ ] Evaluation set using real audience retention data (e.g. YouTube "most replayed"), with precision@k against baselines
+- [ ] Learn fusion weights from that data instead of hand-tuning
+- [ ] LLM scoring of transcript windows with structured output
+- [ ] Speaker-tracking 9:16 reframing
+- [ ] Docker image
 
-MIT License
+## License
 
----
-
-Built with Python, Streamlit, Whisper, CLIP, YOLO, DeepFace, and custom engagement-scoring algorithms.
+MIT, see [LICENSE](LICENSE).

@@ -1,20 +1,4 @@
-streamlit
-numpy
-pandas
-opencv-python
-scikit-learn
-xgboost
-joblib
-torch
-torchvision
-librosa
-soundfile
-pysbd
-spacy
-transformers
-deepface
-ultralytics
-watchdog
-psutil
-tqdm
-Pillow
+# Everything needed for the dashboard and balanced mode, installed from pyproject.toml.
+# Python 3.10-3.12. For NVIDIA GPU support install CUDA PyTorch FIRST:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126
+-e .[speech,vision,dashboard,dev]

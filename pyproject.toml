@@ -1,0 +1,55 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "viral-moment-detector"
+version = "0.2.0"
+description = "Find, rank and cut the most engaging moments of long videos using audio, visual and speech signals."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10,<3.13"
+dependencies = [
+    "numpy",
+    "pandas",
+    "opencv-python",
+    "soundfile",
+    "psutil",
+    "watchdog",
+]
+
+[project.optional-dependencies]
+speech = ["faster-whisper", "vaderSentiment"]
+vision = ["torch", "torchvision", "ultralytics", "deepface", "tf-keras", "Pillow"]
+full = ["transformers", "accelerate", "sentence-transformers", "scikit-learn", "xgboost", "joblib"]
+dashboard = ["streamlit"]
+dev = ["pytest", "ruff"]
+all = ["viral-moment-detector[speech,vision,full,dashboard,dev]"]
+
+[project.scripts]
+viral-detector = "viral_detector.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+src = ["src", "tests", "app"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "RUF"]
+ignore = [
+    "RUF001",   # ambiguous unicode in strings (en dashes in UI text are intentional)
+    "RUF012",   # class-level caches/constants are intentional
+    "RUF046",
+    "B023",     # closures over loop variables are used synchronously
+    "B905",     # zip() without strict= (pairs are length-matched by construction)
+    "RUF005",
+    "RUF007",
+]

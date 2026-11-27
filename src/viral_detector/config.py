@@ -1,8 +1,8 @@
-# viral_detector/config.py
+"""All tunable settings live in DetectionConfig."""
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
 from enum import Enum
+from pathlib import Path
+
 
 class DetectionMethod(str, Enum):
     AUDIO_ENERGY = "audio_energy"
@@ -19,10 +19,12 @@ class DetectionMethod(str, Enum):
     HOOK_DETECTION = "hook_detection"
     NARRATIVE_ANALYSIS = "narrative_analysis"
 
+
 class ContentProfile(str, Enum):
     PODCAST = "podcast"
     GAMING = "gaming"
-    REACTION = "reaction"  
+    REACTION = "reaction"
+
 
 PROFILE_WEIGHTS = {
     ContentProfile.PODCAST: {
@@ -31,7 +33,6 @@ PROFILE_WEIGHTS = {
         DetectionMethod.SHOCKING_STATEMENT: 1.5,
         DetectionMethod.HOOK_DETECTION: 1.5,
         DetectionMethod.FACE_EMOTION: 1.5,
-        DetectionMethod.HOOK_DETECTION: 1.5,
         DetectionMethod.AUDIO_ENERGY: 1.0,
         DetectionMethod.MOTION: 0.5,
         DetectionMethod.SCENE_CHANGES: 0.5,
@@ -46,7 +47,6 @@ PROFILE_WEIGHTS = {
         DetectionMethod.SCENE_CHANGES: 1.0,
         DetectionMethod.OBJECT_DETECTION: 1.0,
         DetectionMethod.ARGUMENT_DETECTION: 0.5,
-        DetectionMethod.HOOK_DETECTION: 1.5,
     },
     ContentProfile.REACTION: {
         DetectionMethod.FACE_EMOTION: 1.5,
@@ -57,15 +57,19 @@ PROFILE_WEIGHTS = {
         DetectionMethod.MOTION: 1.0,
         DetectionMethod.SCENE_CHANGES: 1.0,
         DetectionMethod.OBJECT_DETECTION: 0.5,
-        DetectionMethod.HOOK_DETECTION: 1.5,
         DetectionMethod.ARGUMENT_DETECTION: 0.5,
     },
-}  
+}
+
+# Whisper model used per processing mode (when whisper_model_name is not set explicitly)
+WHISPER_MODEL_BY_MODE = {"fast": "tiny", "balanced": "base", "full": "small"}
+
 
 class ViralityTier(str, Enum):
     TIER_A = "A"
     TIER_B = "B"
     TIER_C = "C"
+
 
 @dataclass
 class DetectionConfig:
@@ -74,84 +78,95 @@ class DetectionConfig:
     ffmpeg_path: Path
     ffprobe_path: Path
 
-    clip_duration: int = 15
-    min_moment_duration: float = 2.0
-    max_moment_duration: float = 60.0
-    silence_hop_length: int = 2048   # default
+    min_moment_duration: float = 3.0
 
+    # Per-detector event thresholds (0-100)
     audio_energy_threshold: float = 60.0
     motion_threshold: float = 40.0
     scene_change_threshold: float = 35.0
     silence_threshold: float = 20.0
-    moment_threshold: float = 20.0 
-    gap_tolerance: float = 10.0
-    smoothing_window: int = 5   # moving average window size (must be odd)
 
-    content_profile: Optional[ContentProfile] = None
-    _profile_multipliers: Dict[DetectionMethod, float] = field(default_factory=dict)
+    # ---- Timeline scoring (see scoring.py) ----
+    timeline_step: float = 0.5          # seconds per timeline bin
+    event_spread_sec: float = 1.5       # each detector event counts this many seconds either side
+    smoothing_sec: float = 2.0          # moving-average window on the fused curve
+    moment_percentile: float = 80.0     # a bin is "hot" if above this percentile of the video...
+    moment_threshold: float = 10.0      # ...and above this absolute floor
+    merge_gap_sec: float = 3.0          # hot regions closer than this are merged
+    max_moments: int = 20               # keep at most this many moments per video
 
+    content_profile: ContentProfile | None = None
+    _profile_multipliers: dict[DetectionMethod, float] = field(default_factory=dict)
+
+    # Tiers: "relative" = top fraction of this video's moments; "absolute" = score thresholds
+    tier_mode: str = "relative"
+    tier_a_fraction: float = 0.2
+    tier_b_fraction: float = 0.4
     tier_a_threshold: float = 80.0
     tier_b_threshold: float = 50.0
     tier_c_threshold: float = 20.0
+
     hook_penalty_threshold: float = 20.0
-    hook_weights: Dict[str, float] = field(default_factory=lambda: {
+    hook_weights: dict[str, float] = field(default_factory=lambda: {
         "audio_energy": 0.2, "motion": 0.1, "scene_changes": 0.1,
         "face_emotion": 0.2, "shocking_statement": 0.2, "emotional_phrase": 0.2
     })
 
     processing_mode: str = "balanced"   # fast / balanced / full
-    enabled_methods: Set[DetectionMethod] = field(default_factory=set)
+    enabled_methods: set[DetectionMethod] = field(default_factory=set)
 
-    supported_formats: Tuple[str, ...] = (".mp4", ".mov", ".avi", ".mkv", ".webm")
+    supported_formats: tuple[str, ...] = (".mp4", ".mov", ".avi", ".mkv", ".webm")
     log_file: str = "viral_detector.log"
     state_file: str = ".processed_videos.json"
-    ml_model_path: Optional[str] = None
+    ml_model_path: str | None = None
     use_gpu: bool = False
-    use_semantic_detectors: bool = False   # set to True to activate
+    use_semantic_detectors: bool = False
     enable_profiling: bool = False
 
     # Smart boundaries & captions
     smart_boundaries: bool = True
-    boundary_tolerance: float = 0.5
-    add_captions: bool = False 
-    caption_export_srt: bool = False   # if True, generate .srt instead of burning
-    caption_style: Dict[str, str] = field(default_factory=lambda: {
+    max_boundary_extend_sec: float = 8.0   # how far a clip may grow to reach a sentence boundary
+    boundary_pad_sec: float = 0.25
+    max_gap_for_same_sentence: float = 1.5
+    max_clip_duration: float = 60.0
+    min_clip_duration: float = 10.0        # short moments are padded to this length when cut
+    add_captions: bool = False
+    caption_export_srt: bool = False   # True = external .srt, False = burn into video
+    caption_style: dict[str, str] = field(default_factory=lambda: {
         "font": "Arial", "fontsize": "24", "fontcolor": "white",
         "bordercolor": "black", "borderw": "1", "alignment": "2"
     })
     vertical_export: bool = False
     vertical_aspect: str = "1:1"
 
-
     # Resource control
     max_detector_workers: int = 4
     max_cutter_workers: int = 1
     min_available_ram_gb: float = 2.0
+    frame_queue_size: int = 64
 
-    # Whisper (direct transcription)
-    whisper_model_name: str = "tiny"
+    # Whisper (faster-whisper)
+    whisper_model_name: str | None = None   # None = pick from processing_mode
+    whisper_language: str | None = "en"     # None = auto-detect
 
-    # Motion detection streaming & scaling
-    use_streaming_motion: bool = False
+    # Motion scaling
     use_fixed_motion_scaling: bool = False
     motion_fixed_scale: float = 10.0
 
-    # Feature fusion
-    fusion_enabled: bool = False
+    # Feature fusion (boost when several detectors agree strongly)
+    fusion_enabled: bool = True
     fusion_boost_factor: float = 1.2
     fusion_high_threshold: float = 70.0
-    fusion_min_overlap: float = 0.5
 
-    # Audio cache size
-    audio_cache_max: int = 10
+    audio_cache_max: int = 3
 
-    # Detector weights
-    detector_weights: Dict[str, float] = field(default_factory=lambda: {
+    # Detector weights (keys are DetectionMethod values)
+    detector_weights: dict[str, float] = field(default_factory=lambda: {
         "shocking_statement": 1.5,
         "face_emotion": 1.2,
         "emotional_phrase": 1.2,
         "audio_energy": 1.0,
-        "motion": 0.8,
+        "motion_intensity": 0.8,
         "scene_changes": 0.6,
         "silence_detection": 0.2,
         "object_detection": 0.5,
@@ -164,9 +179,9 @@ class DetectionConfig:
 
     ml_blending_ratio: float = 0.3
 
+    pattern_memory_enabled: bool = True
     pattern_min_score: float = 70.0
     pattern_boost_max: float = 1.15
-    pattern_dedup_threshold: float = 0.95
 
     narrative_min_score: float = 60.0
     narrative_top_k: int = 5
@@ -175,29 +190,14 @@ class DetectionConfig:
     joke_batch_size: int = 16
     clip_batch_size: int = 16
     clip_max_frames: int = 100
-    clip_use_full_distribution: bool = False
-
-    # Boundary refinement parameters (tunable)
-    allowed_gap_punc: float = 10.0
-    allowed_gap_no_punc: float = 10.0
-    look_ahead_max_gap: float = 2.5
-    max_expand_sec: float = 3600.0
-    max_clip_duration: float = 60.0
-    max_gap_for_same_sentence: float = 3.0
 
     def __post_init__(self):
         self.validate()
-        # Build profile multipliers if a profile is selected
         if self.content_profile is not None:
             weights = PROFILE_WEIGHTS.get(self.content_profile, {})
-            # For all detection methods, set multiplier = weights.get(method, 1.0)
-            self._profile_multipliers = {method: weights.get(method, 1.0) for method in DetectionMethod}
-        if self.processing_mode == "fast":
-            self.whisper_model_name = "tiny"
-        elif self.processing_mode == "balanced": 
-            self.whisper_model_name = "tiny"
-        elif self.processing_mode == "full":
-            self.whisper_model_name = "small"
+            self._profile_multipliers = {m: weights.get(m, 1.0) for m in DetectionMethod}
+        if not self.whisper_model_name:
+            self.whisper_model_name = WHISPER_MODEL_BY_MODE.get(self.processing_mode, "base")
 
     @classmethod
     def fast(cls, watch_folder: Path, output_folder: Path, **kwargs) -> "DetectionConfig":
@@ -229,20 +229,18 @@ class DetectionConfig:
             self.enabled_methods = {
                 DetectionMethod.AUDIO_ENERGY, DetectionMethod.MOTION, DetectionMethod.SCENE_CHANGES,
                 DetectionMethod.FACE_EMOTION, DetectionMethod.OBJECT_DETECTION,
-                # DetectionMethod.JOKE_DETECTION, 
                 DetectionMethod.ARGUMENT_DETECTION,
                 DetectionMethod.EMOTIONAL_PHRASE, DetectionMethod.SHOCKING_STATEMENT,
-                DetectionMethod.HOOK_DETECTION
+                DetectionMethod.HOOK_DETECTION,
             }
-        elif self.processing_mode == "full": 
+        elif self.processing_mode == "full":
             self.enabled_methods = set(DetectionMethod)
         else:
             self.processing_mode = "balanced"
             self.apply_mode()
 
     def validate(self) -> None:
-        threshold_attrs = ["audio_energy_threshold", "motion_threshold", "scene_change_threshold", "silence_threshold"]
-        for attr in threshold_attrs:
+        for attr in ["audio_energy_threshold", "motion_threshold", "scene_change_threshold", "silence_threshold"]:
             val = getattr(self, attr)
             if not (0 <= val <= 100):
                 raise ValueError(f"{attr} must be between 0 and 100, got {val}")
@@ -251,6 +249,15 @@ class DetectionConfig:
                 f"Invalid tier thresholds: tier_c={self.tier_c_threshold}, "
                 f"tier_b={self.tier_b_threshold}, tier_a={self.tier_a_threshold}. "
                 "Must satisfy: 0 <= C < B < A <= 100"
-            )  
-        if self.min_moment_duration > self.max_moment_duration:
-            raise ValueError(f"min_moment_duration ({self.min_moment_duration}) > max_moment_duration ({self.max_moment_duration})")
+            )
+        if self.tier_mode not in ("relative", "absolute"):
+            raise ValueError(f"tier_mode must be 'relative' or 'absolute', got {self.tier_mode!r}")
+        a, b = self.tier_a_fraction, self.tier_b_fraction
+        if not (0 < a and 0 <= b and a + b <= 1):
+            raise ValueError("tier fractions must be positive and sum to at most 1")
+        if self.timeline_step <= 0:
+            raise ValueError("timeline_step must be > 0")
+        if not (0 <= self.moment_percentile <= 100):
+            raise ValueError("moment_percentile must be between 0 and 100")
+        if self.max_clip_duration < self.min_moment_duration:
+            raise ValueError("max_clip_duration must be >= min_moment_duration")
