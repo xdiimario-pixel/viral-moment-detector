@@ -52,3 +52,9 @@ def test_cli_vertical_options(tmp_path):
     cfg = build_config(parse(["batch", "-i", str(tmp_path), "--vertical", "4:5", "--no-tracking"]), tmp_path)
     assert cfg.vertical_aspect == "4:5" and not cfg.vertical_tracking
     assert not build_config(parse(["batch", "-i", str(tmp_path)]), tmp_path).vertical_export
+
+
+def test_cli_no_face(tmp_path):
+    from viral_detector.config import DetectionMethod
+    cfg = build_config(build_parser().parse_args(["batch", "-i", str(tmp_path), "--no-face"]), tmp_path)
+    assert DetectionMethod.FACE_EMOTION not in cfg.enabled_methods

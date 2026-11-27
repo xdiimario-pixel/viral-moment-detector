@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 
 from ..config import DetectionConfig, DetectionMethod
-from ..dsp import per_second_peaks, rms_envelope
+from ..dsp import loudness_scores, per_second_peaks, rms_envelope
 from ..models import DetectionResult
 from .base import Detector
 
@@ -18,11 +18,10 @@ class AudioEnergyDetector(Detector):
         if y.size == 0:
             return []
         rms, times = rms_envelope(y, sr)
-        ref = float(np.percentile(rms, 99))
-        if ref < 1e-4:   # effectively silent
-            return []
-        # Relative loudness: 100 = as loud as the loudest 1% of this video
-        scores = np.clip(rms / ref * 100.0, 0.0, 100.0)
+        # Excitement is sustained louder talking, not single stressed syllables: smooth ~1 s
+        frames_per_sec = max(1, round(sr / 512))
+        rms = np.convolve(rms, np.ones(frames_per_sec) / frames_per_sec, mode="same")
+        scores = loudness_scores(rms, self.config.audio_spike_reference)
         results = [self.result(float(times[i]), float(scores[i])) for i in per_second_peaks(times, scores)
                    if scores[i] > self.config.audio_energy_threshold]
         return self.cooldown(results)

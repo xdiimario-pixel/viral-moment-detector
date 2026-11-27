@@ -128,7 +128,7 @@ def test_merge_overlaps():
 
 
 def test_relative_tiers():
-    cfg = make_config()
+    cfg = make_config(tier_mode="relative")
     moments, _ = scoring.detect_moments(
         events(*[e for k in range(10) for e in burst(M.AUDIO_ENERGY, 20 + k * 30, 23 + k * 30, 60 + k * 4)]),
         400.0, None, make_config(moment_percentile=0))
@@ -149,3 +149,44 @@ def test_method_scores_and_peak():
     assert m.method_scores["shocking_statement"] == pytest.approx(95)
     assert 50 <= m.peak_time <= 55
     assert m.start_time <= m.peak_time <= m.end_time
+
+
+def _moments_with_scores(scores):
+    from viral_detector.models import ViralMoment
+    return [ViralMoment(start_time=i * 20, end_time=i * 20 + 10, duration=10, combined_score=s,
+                        tier=ViralityTier.TIER_C) for i, s in enumerate(scores)]
+
+
+def test_hybrid_tiers_cap_dull_videos():
+    cfg = make_config()                                   # hybrid by default: A needs >=50, B needs >=30
+    dull = _moments_with_scores([28, 25, 22, 20, 18])
+    scoring.assign_tiers(dull, cfg)
+    assert {m.tier for m in dull} == {ViralityTier.TIER_C}
+
+    mixed = _moments_with_scores([70, 45, 40, 35, 10])
+    scoring.assign_tiers(mixed, cfg)
+    assert [m.tier.value for m in mixed] == ["A", "B", "B", "C", "C"]
+
+    great = _moments_with_scores([90, 85, 80, 75, 70])     # rank still limits how many A's
+    scoring.assign_tiers(great, cfg)
+    assert [m.tier.value for m in great] == ["A", "B", "B", "C", "C"]
+
+
+def test_relative_mode_still_available():
+    cfg = make_config(tier_mode="relative")
+    dull = _moments_with_scores([28, 25, 22, 20, 18])
+    scoring.assign_tiers(dull, cfg)
+    assert dull[0].tier == ViralityTier.TIER_A
+
+
+def test_single_signal_is_weaker_than_agreement():
+    """Regression: a lone audio cue in a dull video scored 81 and became an "A"."""
+    assert scoring.corroboration(1) == 0.5 and scoring.corroboration(2) == 0.75
+    cfg = make_config()
+    lone = events(*burst(M.AUDIO_ENERGY, 10, 14, 100))
+    both = events(*burst(M.AUDIO_ENERGY, 10, 14, 100), *burst(M.SHOCKING_STATEMENT, 10, 14, 100))
+    (m_lone,), _ = scoring.detect_moments(lone, 60.0, None, cfg)
+    (m_both,), _ = scoring.detect_moments(both, 60.0, None, cfg)
+    assert m_lone.combined_score <= 50 < m_both.combined_score
+    scoring.assign_tiers([m_lone], cfg)
+    assert m_lone.tier != ViralityTier.TIER_A

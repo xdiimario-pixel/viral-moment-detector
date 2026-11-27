@@ -49,6 +49,7 @@ def _add_common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--vertical", nargs="?", const="9:16", choices=["9:16", "4:5", "1:1"],
                    help="Also export vertical clips (default 9:16) that follow the speaker's face")
     p.add_argument("--no-tracking", action="store_true", help="Vertical clips use a fixed centre crop")
+    p.add_argument("--no-face", action="store_true", help="Skip face emotion (the slowest detector)")
     p.add_argument("--no-cut", action="store_true", help="Only analyze; don't write clips")
     p.add_argument("--ml-model", help="Path to a trained viral_model.pkl")
     p.add_argument("--config", type=Path, help="JSON file with extra DetectionConfig fields")
@@ -85,7 +86,8 @@ def build_config(args: argparse.Namespace, watch_folder: Path) -> DetectionConfi
         max_clip_duration=args.max_clip, max_moments=args.max_moments,
         add_captions=bool(args.captions), caption_export_srt=args.captions == "srt",
         vertical_export=bool(args.vertical), vertical_aspect=args.vertical or "9:16",
-        vertical_tracking=not args.no_tracking, ml_model_path=args.ml_model, enable_profiling=args.profiling,
+        vertical_tracking=not args.no_tracking, use_face_emotion=not args.no_face,
+        ml_model_path=args.ml_model, enable_profiling=args.profiling,
         **extra,
     )
     if args.methods:
@@ -127,6 +129,8 @@ def main(argv: list[str] | None = None) -> int:
     for video in videos:
         try:
             result = pipeline.process(video, cut=not args.no_cut)
+            if not result.moments:
+                print(f"  {video.name}: no standout moments (the video is uniformly calm)")
             for i, m in enumerate(result.moments, 1):
                 print(f"  {i:2d}. [{m.tier.value}] {m.start_time:7.1f}s-{m.end_time:7.1f}s "
                       f"score {m.combined_score:5.1f}  {', '.join(m.explanations)}")

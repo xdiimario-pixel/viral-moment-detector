@@ -53,3 +53,18 @@ def test_weights_use_method_values(make_config):
 def test_validation_rejects_bad_values(make_config, bad):
     with pytest.raises(ValueError):
         make_config(**bad)
+
+
+def test_balanced_drops_object_detection_except_gaming(make_config):
+    cfg = make_config()
+    cfg.apply_mode()
+    assert M.OBJECT_DETECTION not in cfg.enabled_methods
+    gaming = make_config(content_profile=ContentProfile.GAMING)
+    gaming.apply_mode()
+    assert M.OBJECT_DETECTION in gaming.enabled_methods
+
+
+def test_face_emotion_can_be_turned_off(make_config):
+    cfg = make_config(use_face_emotion=False)
+    cfg.apply_mode()
+    assert M.FACE_EMOTION not in cfg.enabled_methods and M.MOTION in cfg.enabled_methods

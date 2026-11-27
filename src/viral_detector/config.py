@@ -83,6 +83,11 @@ class DetectionConfig:
     # Per-detector event thresholds (0-100)
     audio_energy_threshold: float = 60.0
     motion_threshold: float = 40.0
+    # Absolute reference levels. Detector scores are relative to the video itself, but never
+    # above these, so a calm video can't produce "100%" spikes out of noise:
+    audio_spike_reference: float = 3.0      # loudness = 3x the video's median scores 100
+    motion_reference_flow: float = 2.0      # mean optical flow (px at 480p width) that scores 100
+    motion_reference_diff: float = 6.0      # % of pixels changed (fast mode) that scores 100
     scene_change_threshold: float = 35.0
     silence_threshold: float = 20.0
 
@@ -98,10 +103,17 @@ class DetectionConfig:
     content_profile: ContentProfile | None = None
     _profile_multipliers: dict[DetectionMethod, float] = field(default_factory=dict)
 
-    # Tiers: "relative" = top fraction of this video's moments; "absolute" = score thresholds
-    tier_mode: str = "relative"
+    # Tiers:
+    #   "hybrid" (default): rank within the video, but a tier also needs a minimum absolute
+    #                       score, so a dull video yields B/C clips instead of always an "A"
+    #   "relative":         top fraction of this video's moments, whatever their score
+    #   "absolute":         fixed score thresholds only (tier_a/b_threshold)
+    tier_mode: str = "hybrid"
     tier_a_fraction: float = 0.2
     tier_b_fraction: float = 0.4
+    tier_a_min_score: float = 50.0
+    tier_b_min_score: float = 30.0
+    corroboration_min_score: float = 40.0   # a detector counts as agreeing if it reaches this in the moment
     tier_a_threshold: float = 80.0
     tier_b_threshold: float = 50.0
     tier_c_threshold: float = 20.0
@@ -114,6 +126,7 @@ class DetectionConfig:
 
     processing_mode: str = "balanced"   # fast / balanced / full
     enabled_methods: set[DetectionMethod] = field(default_factory=set)
+    use_face_emotion: bool = True           # face emotion is the slowest detector; turn off for speed
 
     supported_formats: tuple[str, ...] = (".mp4", ".mov", ".avi", ".mkv", ".webm")
     log_file: str = "viral_detector.log"
@@ -229,16 +242,22 @@ class DetectionConfig:
         elif self.processing_mode == "balanced":
             self.enabled_methods = {
                 DetectionMethod.AUDIO_ENERGY, DetectionMethod.MOTION, DetectionMethod.SCENE_CHANGES,
-                DetectionMethod.FACE_EMOTION, DetectionMethod.OBJECT_DETECTION,
-                DetectionMethod.ARGUMENT_DETECTION,
+                DetectionMethod.FACE_EMOTION, DetectionMethod.ARGUMENT_DETECTION,
                 DetectionMethod.EMOTIONAL_PHRASE, DetectionMethod.SHOCKING_STATEMENT,
                 DetectionMethod.HOOK_DETECTION,
             }
+            # Object detection is noise for talking-head content ("a person is visible" is true
+            # in every frame); it only helps gameplay/action footage.
+            if self.content_profile == ContentProfile.GAMING:
+                self.enabled_methods.add(DetectionMethod.OBJECT_DETECTION)
         elif self.processing_mode == "full":
             self.enabled_methods = set(DetectionMethod)
         else:
             self.processing_mode = "balanced"
             self.apply_mode()
+            return
+        if not self.use_face_emotion:
+            self.enabled_methods.discard(DetectionMethod.FACE_EMOTION)
 
     def validate(self) -> None:
         for attr in ["audio_energy_threshold", "motion_threshold", "scene_change_threshold", "silence_threshold"]:
@@ -251,8 +270,10 @@ class DetectionConfig:
                 f"tier_b={self.tier_b_threshold}, tier_a={self.tier_a_threshold}. "
                 "Must satisfy: 0 <= C < B < A <= 100"
             )
-        if self.tier_mode not in ("relative", "absolute"):
-            raise ValueError(f"tier_mode must be 'relative' or 'absolute', got {self.tier_mode!r}")
+        if self.tier_mode not in ("hybrid", "relative", "absolute"):
+            raise ValueError(f"tier_mode must be 'hybrid', 'relative' or 'absolute', got {self.tier_mode!r}")
+        if not (0 <= self.tier_b_min_score <= self.tier_a_min_score <= 100):
+            raise ValueError("need 0 <= tier_b_min_score <= tier_a_min_score <= 100")
         a, b = self.tier_a_fraction, self.tier_b_fraction
         if not (0 < a and 0 <= b and a + b <= 1):
             raise ValueError("tier fractions must be positive and sum to at most 1")

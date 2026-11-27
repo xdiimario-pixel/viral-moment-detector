@@ -37,7 +37,8 @@ class MotionDetector(VisualDetector):
         if self.config.use_fixed_motion_scaling:
             scores = np.minimum(arr * self.config.motion_fixed_scale, 100.0)
         else:
-            scores = percentile_scale(arr)
+            abs_ref = self.config.motion_reference_diff if fast else self.config.motion_reference_flow
+            scores = percentile_scale(arr, abs_ref=abs_ref)
         return self.cooldown([self.result(ts, float(s)) for ts, s in zip(stamps, scores)
                               if s > self.config.motion_threshold])
 

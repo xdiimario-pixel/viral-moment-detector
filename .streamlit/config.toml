@@ -1,0 +1,6 @@
+[server]
+# Allow uploading long videos from the dashboard (MB)
+maxUploadSize = 4096
+
+[browser]
+gatherUsageStats = false

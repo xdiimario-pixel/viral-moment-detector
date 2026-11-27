@@ -8,6 +8,7 @@ from .timeline import (
                        Timeline,
                        assign_tiers,
                        build_timeline,
+    corroboration,
                        detect_moments,
                        find_spans,
                        make_moment,
@@ -16,5 +17,5 @@ from .timeline import (
                        split_span,
 )
 
-__all__ = ["Timeline", "assign_tiers", "build_timeline", "detect_moments", "find_spans",
+__all__ = ["Timeline", "assign_tiers", "build_timeline", "corroboration", "detect_moments", "find_spans",
            "make_moment", "merge_overlaps", "refine_span", "split_span"]

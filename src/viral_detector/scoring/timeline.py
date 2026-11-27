@@ -224,6 +224,16 @@ def split_span(span: Span, transcript: Transcript | None, config: DetectionConfi
     return [p for p in pieces if p[1] - p[0] >= min_dur]
 
 
+def corroboration(n_signals: int) -> float:
+    """Confidence that a moment is real, given how many independent detectors agree.
+
+    One signal alone (a loud laugh, a camera move) is weak evidence; agreement between
+    signals is what makes a moment stand out: 1 -> 0.5, 2 -> 0.75, 3 -> 0.875, 4 -> 0.94.
+    With the hybrid tier floors this means an "A" needs at least two signals.
+    """
+    return 1.0 - 0.5 ** max(1, n_signals)
+
+
 def make_moment(span: Span, tl: Timeline, config: DetectionConfig) -> ViralMoment:
     start, end = span
     win = tl.window(start, end)
@@ -232,13 +242,14 @@ def make_moment(span: Span, tl: Timeline, config: DetectionConfig) -> ViralMomen
         seg = np.zeros(1)
     peak_i = int(np.argmax(seg))
     peak_score = float(seg[peak_i])
-    score = 0.6 * peak_score + 0.4 * float(seg.mean())
     method_scores = {}
     for name, arr in tl.per_method.items():
         m = float(arr[win].max()) if len(arr[win]) else 0.0
         if m > 0:
             method_scores[name] = m
     strong = sum(1 for v in method_scores.values() if v >= config.fusion_high_threshold)
+    active = sum(1 for v in method_scores.values() if v >= config.corroboration_min_score)
+    score = (0.6 * peak_score + 0.4 * float(seg.mean())) * corroboration(active)
     return ViralMoment(
         start_time=start, end_time=end, duration=end - start,
         combined_score=score, tier=ViralityTier.TIER_C,
@@ -277,10 +288,13 @@ def assign_tiers(moments: list[ViralMoment], config: DetectionConfig) -> None:
     n = len(moments)
     n_a = max(1, math.ceil(round(n * config.tier_a_fraction, 6))) if n else 0
     n_b = math.ceil(round(n * (config.tier_a_fraction + config.tier_b_fraction), 6))
+    order = [ViralityTier.TIER_A, ViralityTier.TIER_B, ViralityTier.TIER_C]
     for i, m in enumerate(moments):
-        if i < n_a:
-            m.tier = ViralityTier.TIER_A
-        elif i < n_b:
-            m.tier = ViralityTier.TIER_B
-        else:
-            m.tier = ViralityTier.TIER_C
+        rank_tier = ViralityTier.TIER_A if i < n_a else ViralityTier.TIER_B if i < n_b else ViralityTier.TIER_C
+        if config.tier_mode == "hybrid":
+            # The best of a dull video is still not an "A": cap the tier by the absolute score.
+            score_tier = (ViralityTier.TIER_A if m.combined_score >= config.tier_a_min_score
+                          else ViralityTier.TIER_B if m.combined_score >= config.tier_b_min_score
+                          else ViralityTier.TIER_C)
+            rank_tier = max(rank_tier, score_tier, key=order.index)
+        m.tier = rank_tier

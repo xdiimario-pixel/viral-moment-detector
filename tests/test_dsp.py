@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from viral_detector.dsp import per_second_peaks, percentile_scale, rms_envelope
+from viral_detector.dsp import loudness_scores, per_second_peaks, percentile_scale, rms_envelope
 
 
 def test_rms_of_constant_and_sine():
@@ -39,3 +39,21 @@ def test_percentile_scale_common_motion_and_silence():
     assert percentile_scale(values)[-1] == 100.0
     assert percentile_scale(values)[50] == pytest.approx(5 / 9.5 * 100)
     assert not percentile_scale(np.zeros(5)).any()
+
+
+def test_percentile_scale_absolute_floor():
+    """A calm video's biggest wiggle must not become a 100-point spike."""
+    calm = np.array([0.1, 0.2, 0.15, 0.3, 0.1])
+    assert percentile_scale(calm, abs_ref=2.0).max() == pytest.approx(15.0)
+    busy = np.array([0.5, 4.0, 1.0])
+    assert percentile_scale(busy, abs_ref=2.0).max() == 100.0
+
+
+def test_loudness_scores_need_a_real_spike():
+    steady = np.full(1000, 0.1)                  # constant talking
+    assert loudness_scores(steady).max() == pytest.approx(100 / 3)
+    spiky = steady.copy()
+    spiky[500:510] = 0.3                         # 3x louder burst
+    scores = loudness_scores(spiky)
+    assert scores[505] == pytest.approx(100.0) and scores[0] == pytest.approx(100 / 3)
+    assert not loudness_scores(np.zeros(100)).any()
