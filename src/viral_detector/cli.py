@@ -30,11 +30,20 @@ METHOD_ALIASES = {
 
 
 def find_tool(name: str) -> Path:
-    """FFMPEG_PATH / FFPROBE_PATH env var, else PATH, else the bare name."""
+    """FFMPEG_PATH / FFPROBE_PATH env var, else PATH, else a winget install of FFmpeg, else the bare name."""
     env = os.environ.get(f"{name.upper()}_PATH")
     if env and Path(env).exists():
         return Path(env)
-    return Path(shutil.which(name) or name)
+    found = shutil.which(name)
+    if found:
+        return Path(found)
+    # `winget install Gyan.FFmpeg` doesn't always put ffmpeg on PATH; look where winget unpacks it
+    winget = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "WinGet" / "Packages"
+    if winget.is_dir():
+        hits = sorted(winget.glob(f"*FFmpeg*/*/bin/{name}.exe"), reverse=True)   # newest version first
+        if hits:
+            return hits[0]
+    return Path(name)
 
 
 def _add_common(p: argparse.ArgumentParser) -> None:
