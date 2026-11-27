@@ -18,7 +18,7 @@ from ..config import DetectionConfig, DetectionMethod, ViralityTier
 from ..models import DetectionResult, ViralMoment
 
 # Methods that describe the whole video rather than a point in time
-GLOBAL_METHODS = {DetectionMethod.HOOK_DETECTION, DetectionMethod.NARRATIVE_ANALYSIS}
+GLOBAL_METHODS = {DetectionMethod.HOOK_DETECTION}
 
 Span = tuple[float, float]
 Transcript = Sequence[dict]

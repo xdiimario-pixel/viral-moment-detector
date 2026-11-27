@@ -1,4 +1,13 @@
-from viral_detector.clipping.captions import ass_time, clip_segments, generate_ass, generate_srt, parse_srt, srt_time
+from viral_detector.clipping.captions import (
+    ass_time,
+    chunk_words,
+    clip_segments,
+    clip_words,
+    generate_srt,
+    generate_styled_ass,
+    parse_srt,
+    srt_time,
+)
 
 SEGMENTS = [
     {"start": 8.0, "end": 11.0, "text": "Before the clip"},
@@ -33,7 +42,33 @@ def test_srt_roundtrip():
                               ("00:00:04,000", "General Kenobi!")]
 
 
-def test_ass_has_header_and_dialogue():
-    ass = generate_ass(SEGMENTS, 10.0, 20.0, {"fontsize": "40"})
-    assert "[Events]" in ass and ",40," in ass
-    assert ass.count("Dialogue:") == 3
+WORD_SEGMENTS = [{"start": 10.0, "end": 13.0, "text": "Plan less, not more.",
+                  "words": [[10.0, 10.4, "Plan"], [10.5, 11.0, "less,"], [11.2, 11.6, "not"], [11.7, 12.9, "more."]]}]
+
+
+def test_clip_words_uses_word_timings_or_spreads_evenly():
+    assert clip_words(WORD_SEGMENTS, 10.0, 20.0)[1] == (0.5, 1.0, "less,")
+    even = clip_words([{"start": 0.0, "end": 2.0, "text": "one two"}], 0.0, 5.0)
+    assert even == [(0.0, 1.0, "one"), (1.0, 2.0, "two")]
+    assert clip_words(WORD_SEGMENTS, 11.3, 20.0)[0][2] == "not"      # words mostly before the clip are dropped
+
+
+def test_chunks_break_at_punctuation_pauses_and_length():
+    words = clip_words(WORD_SEGMENTS, 10.0, 20.0)
+    assert [[w[2] for w in c] for c in chunk_words(words)] == [["Plan", "less,"], ["not", "more."]]
+    long = [(i * 0.3, i * 0.3 + 0.2, f"w{i}") for i in range(9)]
+    assert [len(c) for c in chunk_words(long, max_words=4)] == [4, 4, 1]
+    paused = [(0.0, 0.2, "a"), (0.3, 0.5, "b"), (2.0, 2.2, "c")]
+    assert [len(c) for c in chunk_words(paused)] == [2, 1]
+
+
+def test_styled_ass_highlights_each_word_and_scales_to_frame():
+    wide = generate_styled_ass(WORD_SEGMENTS, 10.0, 20.0, 1920, 1080)
+    tall = generate_styled_ass(WORD_SEGMENTS, 10.0, 20.0, 606, 1080)
+    assert "PlayResX: 1920" in wide and "PlayResX: 606" in tall
+    dialogues = [line for line in wide.splitlines() if line.startswith("Dialogue:")]
+    assert len(dialogues) == 4                                        # one per word
+    assert "{\\c&H00FFFF&}PLAN{\\r} LESS," in dialogues[0]          # first word highlighted, uppercase
+    assert "PLAN {\\c&H00FFFF&}LESS,{\\r}" in dialogues[1]
+    assert dialogues[0].split(",")[1:3] == ["0:00:00.00", "0:00:00.50"]   # holds until the next word
+    assert generate_styled_ass([{"start": 0, "end": 1, "text": "{bad}\\x"}], 0, 5, 100, 100).count("{bad}") == 0

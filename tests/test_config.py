@@ -12,11 +12,12 @@ def test_modes_enable_expected_detectors(make_config):
     balanced = make_config()
     balanced.apply_mode()
     assert M.SHOCKING_STATEMENT in balanced.enabled_methods
-    assert M.NARRATIVE_ANALYSIS not in balanced.enabled_methods
+    assert M.SILENCE_DETECTION not in balanced.enabled_methods
 
     full = make_config(processing_mode="full")
     full.apply_mode()
-    assert full.enabled_methods == set(M)
+    assert full.processing_mode == "full" and full.llm_stride_sec == 10.0
+    assert balanced.enabled_methods | {M.SILENCE_DETECTION, M.OBJECT_DETECTION} == full.enabled_methods
 
 
 def test_explicit_methods_are_kept(make_config):

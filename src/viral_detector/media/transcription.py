@@ -102,7 +102,9 @@ def regroup_words(words: list[tuple[float, float, str]], max_words: int = 18, so
         if cur:
             text = " ".join(w for _, _, w in cur).strip()
             if text:
-                segments.append({"start": cur[0][0], "end": cur[-1][1], "text": text})
+                # Keep per-word timing: styled captions highlight each word as it's spoken
+                segments.append({"start": cur[0][0], "end": cur[-1][1], "text": text,
+                                 "words": [[round(s, 3), round(e, 3), w] for s, e, w in cur]})
             cur.clear()
 
     for start, end, word in words:

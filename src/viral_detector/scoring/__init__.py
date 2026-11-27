@@ -1,8 +1,6 @@
 """Turning detector events into ranked moments.
 
-- ``timeline``: pure numpy span detection (see module docstring)
-- ``patterns``: cross-video pattern memory
-- ``ml``: optional learned scoring (imports pandas; import it explicitly)
+- ``timeline``: pure numpy span detection, scoring and tiers (see module docstring)
 """
 from .timeline import (
                        Timeline,

@@ -11,13 +11,10 @@ class DetectionMethod(str, Enum):
     SILENCE_DETECTION = "silence_detection"
     FACE_EMOTION = "face_emotion"
     OBJECT_DETECTION = "object_detection"
-    JOKE_DETECTION = "joke_detection"
     ARGUMENT_DETECTION = "argument_detection"
     EMOTIONAL_PHRASE = "emotional_phrase"
     SHOCKING_STATEMENT = "shocking_statement"
-    VIDEO_UNDERSTANDING = "video_understanding"
     HOOK_DETECTION = "hook_detection"
-    NARRATIVE_ANALYSIS = "narrative_analysis"
     LLM_JUDGE = "llm_judge"
 
 
@@ -145,9 +142,7 @@ class DetectionConfig:
     supported_formats: tuple[str, ...] = (".mp4", ".mov", ".avi", ".mkv", ".webm")
     log_file: str = "viral_detector.log"
     state_file: str = ".processed_videos.json"
-    ml_model_path: str | None = None
     use_gpu: bool = False
-    use_semantic_detectors: bool = False
     enable_profiling: bool = False
 
     # Smart boundaries & captions
@@ -158,11 +153,7 @@ class DetectionConfig:
     max_clip_duration: float = 60.0
     min_clip_duration: float = 10.0        # short moments are padded to this length when cut
     add_captions: bool = False
-    caption_export_srt: bool = False   # True = external .srt, False = burn into video
-    caption_style: dict[str, str] = field(default_factory=lambda: {
-        "font": "Arial", "fontsize": "24", "fontcolor": "white",
-        "bordercolor": "black", "borderw": "1", "alignment": "2"
-    })
+    caption_export_srt: bool = False   # True = .srt only; False = .srt + styled captions burned into the clips
     vertical_export: bool = False
     vertical_aspect: str = "9:16"          # 9:16 (Shorts/Reels/TikTok), 4:5 or 1:1
     vertical_tracking: bool = True         # follow the speaker's face instead of a centre crop
@@ -198,27 +189,11 @@ class DetectionConfig:
         "scene_changes": 0.6,
         "silence_detection": 0.2,
         "object_detection": 0.5,
-        "joke_detection": 1.0,
         "argument_detection": 1.0,
-        "video_understanding": 1.0,
         "hook_detection": 1.0,
-        "narrative_analysis": 0.5,
         "llm_judge": 2.0,
     })
 
-    ml_blending_ratio: float = 0.3
-
-    pattern_memory_enabled: bool = True
-    pattern_min_score: float = 70.0
-    pattern_boost_max: float = 1.15
-
-    narrative_min_score: float = 60.0
-    narrative_top_k: int = 5
-    narrative_top_fraction: float = 0.2
-
-    joke_batch_size: int = 16
-    clip_batch_size: int = 16
-    clip_max_frames: int = 100
 
     def __post_init__(self):
         self.validate()
@@ -266,7 +241,15 @@ class DetectionConfig:
             if self.content_profile == ContentProfile.GAMING:
                 self.enabled_methods.add(DetectionMethod.OBJECT_DETECTION)
         elif self.processing_mode == "full":
-            self.enabled_methods = set(DetectionMethod)
+            # Everything that works: balanced + silence + objects, a larger Whisper model, and the
+            # AI judge reading the transcript twice as densely (windows every 10 s instead of 20 s).
+            self.processing_mode = "balanced"
+            self.apply_mode()
+            self.processing_mode = "full"
+            self.enabled_methods |= {DetectionMethod.SILENCE_DETECTION, DetectionMethod.OBJECT_DETECTION}
+            if self.use_llm_judge:
+                self.llm_stride_sec = min(self.llm_stride_sec, 10.0)
+            return
         else:
             self.processing_mode = "balanced"
             self.apply_mode()

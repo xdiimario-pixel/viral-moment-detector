@@ -41,6 +41,7 @@ class PipelineResult:
         scores = [m.combined_score for m in self.moments]
         return {
             "video": self.video_path.name,
+            "video_path": str(self.video_path),
             "moments": len(self.moments),
             "clips_created": self.clips_created,
             "failed_clips": len(self.moments) - self.clips_created,
@@ -53,14 +54,43 @@ class PipelineResult:
         }
 
     def write_report(self, path: Path) -> None:
-        """JSON report with the summary and every moment."""
+        """JSON report: summary, every moment, and the transcript (needed to re-cut clips later)."""
         moments = []
         for m in self.moments:
             d = asdict(m)
             d["tier"] = m.tier.value
             moments.append(d)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"summary": self.summary(), "moments": moments}, indent=2), encoding="utf-8")
+        data = {"summary": self.summary(), "moments": moments, "transcript": self.transcript}
+        path.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
+
+
+REPORT_NAME = "report.json"
+
+
+def load_report(path: Path) -> PipelineResult:
+    """Rebuild a PipelineResult from a saved report.json (for the dashboard's past results)."""
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    s = data.get("summary", {})
+    fields = set(ViralMoment.__dataclass_fields__)
+    moments = []
+    for raw in data.get("moments", []):
+        raw = {k: v for k, v in raw.items() if k in fields}
+        raw["tier"] = ViralityTier(raw.get("tier", "C"))
+        moments.append(ViralMoment(**raw))
+    video = Path(s.get("video_path") or Path(path).parent / s.get("video", "video.mp4"))
+    clips = [Path(m.clip_path) for m in moments if m.clip_path]
+    return PipelineResult(video, moments, data.get("transcript"), clips, s.get("detector_errors", {}),
+                          s.get("detector_times_sec", {}), float(s.get("processing_time_sec", 0.0)),
+                          finished_at=s.get("finished_at", ""))
+
+
+def list_reports(output_folder: Path) -> list[Path]:
+    """Saved reports in an output folder, newest first."""
+    folder = Path(output_folder)
+    if not folder.exists():
+        return []
+    return sorted(folder.glob(f"*/{REPORT_NAME}"), key=lambda p: p.stat().st_mtime, reverse=True)
 
 
 class ViralPipeline:
@@ -90,8 +120,7 @@ class ViralPipeline:
                 clips = self.cutter.cut_moments(video, moments, transcript)
             result = PipelineResult(video, moments, transcript, clips, dict(self.analyzer.detector_errors),
                                     dict(self.analyzer.detector_times), time.perf_counter() - start)
-            if moments:
-                result.write_report(self.config.output_folder / video.stem / "report.json")
+            result.write_report(self.config.output_folder / video.stem / REPORT_NAME)
             report(1.0, f"Done: {result.clips_created}/{len(moments)} clips in {result.elapsed_sec:.0f}s")
             return result
         finally:

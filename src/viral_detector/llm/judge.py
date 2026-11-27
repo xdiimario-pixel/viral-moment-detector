@@ -62,6 +62,67 @@ RESPONSE_SCHEMA = {
 }
 
 
+COPY_PROMPT_VERSION = 1
+
+COPY_SYSTEM_PROMPT = """You write the post text for short-form video clips (TikTok, Reels, Shorts).
+For each clip transcript write:
+- title: a scroll-stopping title, max 60 characters, in the language of the clip. Specific and
+  curiosity-driven, no clickbait lies, no quotes around it, at most one emoji.
+- hashtags: 3 to 5 relevant hashtags, lowercase, no spaces, mixing one broad and several niche ones."""
+
+COPY_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "clips": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "integer"},
+                    "title": {"type": "string"},
+                    "hashtags": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["id", "title", "hashtags"],
+            },
+        }
+    },
+    "required": ["clips"],
+}
+
+
+@dataclass
+class ClipCopy:
+    title: str
+    hashtags: list[str]
+
+
+def clean_hashtag(tag: str) -> str:
+    """'#Productivity Tips!' -> '#productivitytips'. Keeps letters/digits from any language."""
+    body = "".join(ch for ch in str(tag).lower() if ch.isalnum() or ch == "_")
+    return f"#{body}" if body else ""
+
+
+def parse_copy(data: dict, expected_ids: set[int], max_tags: int = 5) -> dict[int, ClipCopy]:
+    """Validated title + hashtags per clip id."""
+    out: dict[int, ClipCopy] = {}
+    for item in data.get("clips", []) if isinstance(data, dict) else []:
+        try:
+            cid = int(item["id"])
+            if cid not in expected_ids:
+                continue
+            title = " ".join(str(item.get("title", "")).split()).strip(" \"'")[:80]
+            tags: list[str] = []
+            for raw in item.get("hashtags", []) or []:
+                tag = clean_hashtag(raw)
+                if tag and tag not in tags:
+                    tags.append(tag)
+            if title:
+                out[cid] = ClipCopy(title=title, hashtags=tags[:max_tags])
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
 @dataclass(frozen=True)
 class Window:
     id: int
@@ -153,8 +214,9 @@ class JudgeCache:
                 self._data = {}
 
     @staticmethod
-    def key(model: str, text: str) -> str:
-        return hashlib.sha1(f"{model}|{PROMPT_VERSION}|{text}".encode()).hexdigest()
+    def key(model: str, text: str, kind: str = "judge") -> str:
+        version = PROMPT_VERSION if kind == "judge" else COPY_PROMPT_VERSION
+        return hashlib.sha1(f"{kind}|{model}|{version}|{text}".encode()).hexdigest()
 
     def get(self, model: str, text: str) -> Judgement | None:
         raw = self._data.get(self.key(model, text))
@@ -163,6 +225,14 @@ class JudgeCache:
     def put(self, model: str, text: str, judgement: Judgement) -> None:
         with self._lock:
             self._data[self.key(model, text)] = asdict(judgement)
+
+    def get_copy(self, model: str, text: str) -> ClipCopy | None:
+        raw = self._data.get(self.key(model, text, "copy"))
+        return ClipCopy(**raw) if raw else None
+
+    def put_copy(self, model: str, text: str, copy: ClipCopy) -> None:
+        with self._lock:
+            self._data[self.key(model, text, "copy")] = asdict(copy)
 
     def save(self) -> None:
         if not self.path:
@@ -225,6 +295,36 @@ class TranscriptJudge:
         if failures:
             logger.warning(f"AI judge could not rate {failures}/{len(windows)} windows")
         return results
+
+
+    # ------------------------------------------------------- titles & tags
+    def write_copy(self, clips: list[tuple[int, str]]) -> dict[int, ClipCopy]:
+        """Title + hashtags for each (id, clip transcript). Cached; failures are simply skipped."""
+        out: dict[int, ClipCopy] = {}
+        todo = []
+        for cid, text in clips:
+            cached = self.cache.get_copy(self.model, text)
+            if cached:
+                out[cid] = cached
+            elif text.strip():
+                todo.append((cid, text))
+        for i in range(0, len(todo), self.batch_size):
+            batch = todo[i:i + self.batch_size]
+            prompt = "\n".join([f"Write a title and hashtags for each of these {len(batch)} clips.\n"]
+                                + [f"[id {cid}]\n{text[:1500]}\n" for cid, text in batch])
+            try:
+                data = self.client.chat_json(self.model, COPY_SYSTEM_PROMPT, prompt, COPY_SCHEMA,
+                                             options=self.options)
+                got = parse_copy(data, {cid for cid, _ in batch})
+            except Exception as e:
+                logger.warning(f"AI titles failed for a batch: {e}")
+                got = {}
+            for cid, text in batch:
+                if cid in got:
+                    out[cid] = got[cid]
+                    self.cache.put_copy(self.model, text, got[cid])
+        self.cache.save()
+        return out
 
 
 # ---------------------------------------------------------- timeline output

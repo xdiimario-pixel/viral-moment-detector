@@ -10,22 +10,22 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10,<3.13"
+# Minimum versions known to work. For the exact tested set use requirements-lock.txt.
 dependencies = [
-    "numpy",
-    "pandas",
-    "opencv-python",
-    "soundfile",
-    "psutil",
-    "watchdog",
+    "numpy>=1.24",
+    "opencv-python>=4.8",
+    "soundfile>=0.12",
+    "psutil>=5.9",
+    "watchdog>=3.0",
 ]
 
 [project.optional-dependencies]
-speech = ["faster-whisper", "vaderSentiment"]
-vision = ["torch", "torchvision", "ultralytics", "deepface", "tf-keras", "Pillow"]
-full = ["transformers", "accelerate", "sentence-transformers", "scikit-learn", "xgboost", "joblib"]
-dashboard = ["streamlit"]
-dev = ["pytest", "ruff"]
-all = ["viral-moment-detector[speech,vision,full,dashboard,dev]"]
+speech = ["faster-whisper>=1.1", "ctranslate2>=4.5", "vaderSentiment>=3.3"]
+# torch >= 2.7 ships cuDNN >= 9.10, which faster-whisper/ctranslate2 need on the GPU
+vision = ["torch>=2.7", "torchvision>=0.22", "ultralytics>=8.3", "deepface>=0.0.93", "tf-keras", "Pillow>=10"]
+dashboard = ["streamlit>=1.40"]   # st.fragment(run_every=...) for the background jobs panel
+dev = ["pytest>=8", "ruff>=0.8"]
+all = ["viral-moment-detector[speech,vision,dashboard,dev]"]
 
 [project.scripts]
 viral-detector = "viral_detector.cli:main"

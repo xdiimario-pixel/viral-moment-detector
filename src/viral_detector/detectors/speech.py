@@ -1,13 +1,10 @@
-"""Transcript-based detectors: jokes, arguments, emotional and shocking language."""
+"""Keyword/sentiment speech detectors: the fallback when the AI judge (Ollama) is unavailable."""
 import re
-import threading
 from pathlib import Path
-
-import numpy as np
 
 from ..config import DetectionConfig, DetectionMethod
 from ..models import DetectionResult
-from .base import TranscriptDetector, cuda_available
+from .base import TranscriptDetector
 
 
 class ArgumentDetector(TranscriptDetector):
@@ -67,63 +64,3 @@ class ShockingStatementDetector(TranscriptDetector):
                     + text.count("!") * 6 + text.count("?") * 4
                     + sum(1 for w in text.split() if w.isupper() and len(w) > 1) * 2, 100.0)
         return score if score > 25.0 else None
-
-
-class JokeDetector(TranscriptDetector):
-    """Transformer humor classifier (full mode)."""
-    _classifier = None
-    _lock = threading.Lock()
-
-    def __init__(self, config: DetectionConfig):
-        super().__init__(config, DetectionMethod.JOKE_DETECTION)
-
-    def _load(self):
-        with JokeDetector._lock:
-            if JokeDetector._classifier is None:
-                from transformers import pipeline
-                device = 0 if self.config.use_gpu and cuda_available() else -1
-                JokeDetector._classifier = pipeline("text-classification", model="mohameddhiab/humor-no-humor",
-                                                    top_k=None, device=device)
-        return JokeDetector._classifier
-
-    def analyze(self, video_path: Path) -> list[DetectionResult]:
-        segments = [s for s in self.transcript(video_path) if len(s["text"]) >= 5]
-        if not segments:
-            return []
-        preds = self._load()([s["text"] for s in segments], batch_size=self.config.joke_batch_size, truncation=True)
-        results = []
-        for seg, pred in zip(segments, preds):
-            humor = next((float(p["score"]) * 100 for p in pred
-                          if str(p.get("label", "")).lower() in ("humor", "funny", "joke", "label_1")), 0.0)
-            if humor > 40.0:
-                results.append(self.result((seg["start"] + seg["end"]) / 2, humor))
-        return self.cooldown(results)
-
-
-# ---------------------------------------------------------- semantic (optional)
-_semantic_model = None
-_semantic_lock = threading.Lock()
-SEMANTIC_HYPOTHESES = {
-    "argument_detection": "The speakers are arguing or disagreeing.",
-    "emotional_phrase": "The speaker is very emotional.",
-    "shocking_statement": "The speaker says something shocking or surprising.",
-}
-
-
-def compute_semantic_scores(segments: list[dict]) -> dict[str, list[float]]:
-    """Zero-shot NLI entailment scores (0-100) per segment. Needs `sentence-transformers`."""
-    global _semantic_model
-    if not segments:
-        return {}
-    from sentence_transformers import CrossEncoder
-    with _semantic_lock:
-        if _semantic_model is None:
-            _semantic_model = CrossEncoder("cross-encoder/nli-MiniLM2-L6-H768")
-    texts = [seg["text"] for seg in segments]
-    out: dict[str, list[float]] = {}
-    for det, hyp in SEMANTIC_HYPOTHESES.items():
-        logits = np.asarray(_semantic_model.predict([(t, hyp) for t in texts], batch_size=32))
-        probs = np.exp(logits - logits.max(axis=1, keepdims=True))
-        probs /= probs.sum(axis=1, keepdims=True)
-        out[det] = (probs[:, 1] * 100).tolist()   # labels: contradiction, entailment, neutral
-    return out

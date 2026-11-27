@@ -1,8 +1,6 @@
 """Subtitle generation (SRT / ASS) for a clip cut out of a longer transcript."""
 from collections.abc import Iterator
 
-DEFAULT_STYLE = {"font": "Arial", "fontsize": "24", "borderw": "1", "alignment": "2"}
-
 
 def clip_segments(segments: list[dict], start: float, end: float) -> Iterator[tuple[float, float, str]]:
     """Segments overlapping [start, end], re-timed relative to the clip start.
@@ -41,21 +39,82 @@ def generate_srt(segments: list[dict], start: float, end: float) -> str:
     return "\n".join(blocks)
 
 
-def generate_ass(segments: list[dict], start: float, end: float, style: dict[str, str] | None = None) -> str:
-    st = {**DEFAULT_STYLE, **(style or {})}
+# ------------------------------------------------------------ styled (burned-in)
+HIGHLIGHT = "&H00FFFF&"   # ASS colours are &HBBGGRR&: yellow
+
+
+def clip_words(segments: list[dict], start: float, end: float) -> list[tuple[float, float, str]]:
+    """Words inside [start, end], re-timed to the clip. Uses Whisper word timings when present,
+    otherwise spreads each segment's words evenly over its duration."""
+    out = []
+    for seg in segments:
+        words = seg.get("words")
+        if not words:
+            toks = str(seg["text"]).split()
+            step = (seg["end"] - seg["start"]) / max(1, len(toks))
+            words = [[seg["start"] + i * step, seg["start"] + (i + 1) * step, t] for i, t in enumerate(toks)]
+        for ws, we, w in words:
+            mid = (ws + we) / 2
+            if start <= mid <= end:
+                out.append((max(0.0, ws - start), min(end - start, we - start), str(w)))
+    return out
+
+
+def chunk_words(words: list[tuple[float, float, str]], max_words: int = 4, max_pause: float = 0.6
+                ) -> list[list[tuple[float, float, str]]]:
+    """Short caption lines: at most `max_words`, broken at sentence/comma ends and pauses."""
+    chunks: list[list[tuple[float, float, str]]] = []
+    cur: list[tuple[float, float, str]] = []
+    for w in words:
+        if cur and (len(cur) >= max_words or w[0] - cur[-1][1] > max_pause):
+            chunks.append(cur)
+            cur = []
+        cur.append(w)
+        if w[2].endswith((".", "!", "?", ",", ";", ":")):
+            chunks.append(cur)
+            cur = []
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
+def _ass_text(word: str) -> str:
+    return word.replace("\\", "").replace("{", "").replace("}", "")
+
+
+def generate_styled_ass(segments: list[dict], start: float, end: float, width: int, height: int,
+                        uppercase: bool = True) -> str:
+    """Bold short-form captions: a few words at a time, the spoken word highlighted.
+
+    Sized from the real video dimensions, so the same function works for wide and 9:16 clips.
+    """
+    vertical = height > width
+    size = round(height * (0.052 if vertical else 0.07))
+    outline = max(2, round(size * 0.09))
+    margin_v = round(height * (0.2 if vertical else 0.08))
+    margin_h = round(width * 0.06)
     header = (
-        "[Script Info]\nTitle: ViralDetector Captions\nScriptType: v4.00+\nWrapStyle: 0\n"
-        "PlayResX: 1920\nPlayResY: 1080\nScaledBorderAndShadow: yes\n\n"
+        "[Script Info]\nScriptType: v4.00+\nWrapStyle: 0\nScaledBorderAndShadow: yes\n"
+        f"PlayResX: {width}\nPlayResY: {height}\n\n"
         "[V4+ Styles]\n"
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
         "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, "
         "MarginL, MarginR, MarginV, Encoding\n"
-        f"Style: Default,{st['font']},{st['fontsize']},&H00FFFFFF,&H000000FF,&H00000000,&H00000000,"
-        f"0,0,0,0,100,100,0,0,1,{st['borderw']},0,{st['alignment']},10,10,10,0\n\n"
+        f"Style: Pop,Arial,{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,"
+        f"{outline},{max(1, outline // 2)},2,{margin_h},{margin_h},{margin_v},1\n\n"
         "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
-    lines = [f"Dialogue: 0,{ass_time(s)},{ass_time(e)},Default,,0,0,0,,{t}"
-             for s, e, t in clip_segments(segments, start, end)]
+    lines = []
+    for chunk in chunk_words(clip_words(segments, start, end)):
+        texts = [_ass_text(w[2].upper() if uppercase else w[2]) for w in chunk]
+        for i, (ws, _we, _w) in enumerate(chunk):
+            # Each word's highlight lasts until the next word starts (or the line ends), so the
+            # line never flickers off between words.
+            until = chunk[i + 1][0] if i + 1 < len(chunk) else chunk[-1][1]
+            if until <= ws:
+                continue
+            body = " ".join(f"{{\\c{HIGHLIGHT}}}{t}{{\\r}}" if j == i else t for j, t in enumerate(texts))
+            lines.append(f"Dialogue: 0,{ass_time(ws)},{ass_time(until)},Pop,,0,0,0,,{body}")
     return header + "\n".join(lines) + "\n"
 
 

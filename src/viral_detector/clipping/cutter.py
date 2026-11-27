@@ -13,7 +13,7 @@ import cv2
 from ..config import DetectionConfig, ViralityTier
 from ..media.probe import probe_video
 from ..models import ViralMoment
-from .captions import generate_ass, generate_srt
+from .captions import generate_srt, generate_styled_ass
 from .reframe import choose_subject, crop_size, crop_x_expression, plan_crop_path
 
 logger = logging.getLogger(__name__)
@@ -112,27 +112,57 @@ class VideoCutter:
         for idx, m in enumerate(moments, 1):
             start, end = self.clip_window(m, duration)
             out = base / m.tier.value / f"{video.stem}_{m.tier.value}_{idx:03d}.mp4"
-            jobs.append((m, start, end, out, self.build_cut_command(video, start, end, out, keyframes)))
+            jobs.append((m, start, end, out))
+
+        def cut(job) -> bool:
+            _m, start, end, out = job
+            return self._run_ffmpeg(self.build_cut_command(video, start, end, out, keyframes), out)
 
         with ThreadPoolExecutor(max_workers=max(1, self.config.max_cutter_workers)) as ex:
-            ok = list(ex.map(lambda j: self._run_ffmpeg(j[4], j[3]), jobs))
+            ok = list(ex.map(cut, jobs))
 
         created: list[Path] = []
-        for (m, start, end, out, _), success in zip(jobs, ok):
-            if not success:
-                continue
-            m.clip_path = str(out)
-            created.append(out)
-            if self.config.add_captions and transcript:
-                self._captions(m, out, transcript, start, end)
-            if self.config.vertical_export:
-                vertical = self.make_vertical(out)
-                if vertical:
-                    m.vertical_path = str(vertical)
-                    created.append(vertical)
-            self._write_metadata(m, video.stem, out, start, end)
-
+        for (m, start, end, out), success in zip(jobs, ok):
+            if success:
+                created += self._finish_clip(video, m, out, start, end, transcript)
         logger.info(f"Created {sum(ok)}/{len(jobs)} clips in {base}")
+        return created
+
+    def recut(self, video_path: Path, moment: ViralMoment, start: float, end: float,
+              transcript: list[dict] | None = None) -> bool:
+        """Cut one clip again with new bounds (e.g. adjusted in the dashboard), overwriting its files."""
+        video = Path(video_path).resolve()
+        duration = probe_video(video, self.config.ffprobe_path).duration
+        start, end = max(0.0, float(start)), min(duration, float(end))
+        if end - start < 1.0:
+            raise ValueError("a clip must be at least 1 second long")
+        if moment.clip_path:
+            out = Path(moment.clip_path)
+        else:
+            out = self.config.output_folder / video.stem / moment.tier.value / f"{video.stem}_{moment.tier.value}.mp4"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        if not self._run_ffmpeg(self.build_cut_command(video, start, end, out, self.keyframes(video)), out):
+            return False
+        for old in (moment.vertical_path, moment.srt_path):
+            if old:
+                Path(old).unlink(missing_ok=True)
+        moment.vertical_path = moment.srt_path = None
+        self._finish_clip(video, moment, out, start, end, transcript)
+        return True
+
+    def _finish_clip(self, video: Path, m: ViralMoment, out: Path, start: float, end: float,
+                     transcript: list[dict] | None) -> list[Path]:
+        """Vertical version (from the clean clip), captions, metadata. Returns files created."""
+        m.clip_path, m.clip_start, m.clip_end = str(out), round(start, 3), round(end, 3)
+        created = [out]
+        if self.config.vertical_export:
+            vertical = self.make_vertical(out)
+            if vertical:
+                m.vertical_path = str(vertical)
+                created.append(vertical)
+        if self.config.add_captions and transcript:
+            self._captions(m, out, transcript, start, end)
+        self._write_metadata(m, video.stem, out, start, end)
         return created
 
     def _run_ffmpeg(self, cmd: list[str], output: Path) -> bool:
@@ -154,33 +184,42 @@ class VideoCutter:
         meta = {
             "video": video_name, "clip": out.name, "tier": m.tier.value, "score": round(m.combined_score, 2),
             "start_time": round(start, 3), "end_time": round(end, 3), "duration": round(end - start, 3),
+            "files": {"clip": out.name, "vertical": Path(m.vertical_path).name if m.vertical_path else None,
+                      "srt": Path(m.srt_path).name if m.srt_path else None},
             "peak_time": round(m.peak_time, 3),
             "method_scores": {k: round(v, 2) for k, v in m.method_scores.items()},
             "explanations": m.explanations, "ai_reason": m.ai_reason,
+            "title": m.ai_title, "hashtags": m.ai_hashtags,
             "created": datetime.now().isoformat(timespec="seconds"),
         }
         out.with_suffix(".json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
     # ------------------------------------------------------------- captions
     def _captions(self, m: ViralMoment, clip: Path, transcript: list[dict], start: float, end: float) -> None:
+        """Always write an .srt (platforms accept it as an upload); with burn mode, also burn styled
+        word-highlight captions into the wide and vertical clips, each sized for its own frame."""
         segments = [s for s in transcript if s["end"] > start and s["start"] < end]
         if not segments:
             return
+        srt = clip.with_suffix(".srt")
+        srt.write_text(generate_srt(segments, start, end), encoding="utf-8")
+        m.srt_path = str(srt)
         if self.config.caption_export_srt:
-            srt = clip.with_suffix(".srt")
-            srt.write_text(generate_srt(segments, start, end), encoding="utf-8")
-            m.srt_path = str(srt)
-        else:
-            self.burn_captions(clip, generate_ass(segments, start, end, self.config.caption_style))
+            return
+        for target in filter(None, [clip, Path(m.vertical_path) if m.vertical_path else None]):
+            info = probe_video(target, self.config.ffprobe_path)
+            if info.width and info.height:
+                self.burn_captions(target, generate_styled_ass(segments, start, end, info.width, info.height))
 
     def burn_captions(self, clip: Path, ass_content: str) -> bool:
         """ffmpeg runs inside the clip folder with plain file names, which avoids the
         subtitles filter's painful escaping of Windows paths."""
-        ass = clip.parent / f"_captions_{clip.stem[-3:]}.ass"
+        ass = clip.parent / f"_captions_{abs(hash(clip.name)) % 10**8}.ass"
         tmp = clip.with_name(clip.stem + "_temp.mp4")
         ass.write_text(ass_content, encoding="utf-8")
         cmd = self._ffmpeg + ["-i", clip.name, "-vf", f"subtitles={ass.name}", "-c:v", "libx264",
-                              "-preset", "veryfast", "-crf", "23", "-c:a", "copy", tmp.name]
+                              "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-c:a", "copy",
+                              "-movflags", "+faststart", tmp.name]
         try:
             r = _run(cmd, timeout=900, cwd=clip.parent)
             if r.returncode != 0:

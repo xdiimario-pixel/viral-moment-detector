@@ -15,10 +15,13 @@ $py = ".\venv\Scripts\python.exe"
 & $py -m pip install --upgrade pip
 
 if ($Cpu) {
+    # No NVIDIA GPU: latest compatible versions, CPU PyTorch
     & $py -m pip install torch torchvision
+    & $py -m pip install -r requirements.txt
 } else {
-    & $py -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126
+    # NVIDIA GPU: the exact versions this project was tested with (CUDA 12.6 PyTorch included)
+    & $py -m pip install -r requirements-lock.txt
+    & $py -m pip install -e . --no-deps
 }
-& $py -m pip install -r requirements.txt
 & $py -c "import torch; print('CUDA available:', torch.cuda.is_available())"
 Write-Host "Done. Start the dashboard with scripts\run_dashboard.bat" -ForegroundColor Green

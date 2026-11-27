@@ -2,7 +2,16 @@
 from pathlib import Path
 
 from ..config import DetectionConfig, DetectionMethod
-from ..llm.judge import JudgeCache, Judgement, TranscriptJudge, Window, best_reason, make_windows, window_events
+from ..llm.judge import (
+    ClipCopy,
+    JudgeCache,
+    Judgement,
+    TranscriptJudge,
+    Window,
+    best_reason,
+    make_windows,
+    window_events,
+)
 from ..llm.ollama import OllamaClient
 from ..models import DetectionResult
 from .base import TranscriptDetector
@@ -41,3 +50,10 @@ class LLMJudgeDetector(TranscriptDetector):
 
     def reason_for(self, start: float, end: float) -> tuple[str, float] | None:
         return best_reason(self.windows, self.judgements, start, end)
+
+    def write_copy(self, clips: list[tuple[int, str]]) -> dict[int, ClipCopy]:
+        """AI titles + hashtags for the final clips (id, transcript text)."""
+        cfg = self.config
+        judge = TranscriptJudge(self.client, cfg.llm_model, JudgeCache(cfg.output_folder / CACHE_FILE),
+                                cfg.llm_batch_size)
+        return judge.write_copy(clips)

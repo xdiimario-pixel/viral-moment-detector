@@ -5,21 +5,22 @@ Finds the most engaging moments in long videos (podcasts, interviews, streams, r
 It combines audio, visual and speech signals on a shared timeline, picks the regions where they spike together, snaps the cut points to sentence boundaries, and exports ranked clips with FFmpeg.
 
 ```text
-$ viral-detector analyze podcast.mp4 --gpu --captions srt
-   1. [A]   27.2s-  46.2s score  68.5  Sudden audio spike, Rapid motion or action,
-                                       Intense emotional language, Shocking or surprising statement
+$ viral-detector analyze podcast.mp4 --gpu --vertical --captions burn
+   1. [A]   24.9s-  41.4s score  85.0  AI: Surprising claim about reducing planning leading to
+                                       unexpected success., Sudden audio spike, Rapid motion or action
+   -> title: "PLAN LESS? YES, IT WORKS!"  #mindsetshift #productivityhacks #inspiration ...
 ```
 
 ## Features
 
 - **🤖 Local AI judge:** a small LLM running on your own GPU via [Ollama](https://ollama.com) (free, private) reads the transcript in overlapping ~40 s windows and rates each like a short-form editor would: *hook*, *standalone* (makes sense without context), *payoff*, *emotion*, plus a one-line reason. It catches calm hot takes, stories with punchlines and useful tips that keyword rules miss, and it falls back to keyword detectors if Ollama isn't running.
-- **Multi-signal detection:** loudness spikes, motion (optical flow), scene cuts, facial emotion (DeepFace), objects (YOLOv8), and transcript cues (shocking statements, emotional language, arguments). Full mode adds CLIP scene understanding, a humor classifier and LLM re-scoring.
+- **Multi-signal detection:** loudness spikes, motion (optical flow), scene cuts, facial emotion (DeepFace), objects (YOLOv8), the AI judge on the transcript (or keyword cues as a fallback), and in full mode silence and object detection.
 - **Timeline fusion:** every detector becomes a curve on a 0.5 s grid. Curves are weighted (per content profile), fused, and thresholded *relative to the video itself*, so separate highlights stay separate.
 - **Natural cut points:** Whisper word timestamps are regrouped into real sentences, so clips start and end on sentence boundaries. Long moments are split at pauses, never longer than your limit.
 - **Vertical clips that follow the speaker:** 9:16 (or 4:5 / 1:1) exports for TikTok, Reels and Shorts. YOLOv8-pose finds each person's head (it works in profile too), and a smoothed virtual camera ignores small movements, pans when the speaker drifts, and cuts instantly when the shot changes.
 - **Honest tiers:** a moment needs several independent signals agreeing (and a minimum absolute score) to reach Tier A, so a calm video yields B/C clips, or none, instead of always an "A".
-- **Ready-to-post output:** ranked A/B/C tiers, `.srt` or burned-in captions, and per-clip JSON with scores and explanations.
-- **Review in the browser:** upload videos, mark each clip ✅ keep / ❌ reject (saved to disk), and download the keepers as one ZIP.
+- **Ready to post:** for every clip, an **AI-written title and hashtags**, plus **bold TikTok-style captions burned in with the spoken word highlighted** (sized separately for the wide and vertical versions), an `.srt` file and JSON metadata.
+- **A dashboard that stays responsive:** upload videos, queue several to **process in the background**, reopen **any past result**, mark clips ✅ keep / ❌ reject, **nudge a clip's start/end and re-cut it** (wide, vertical and captions together), and download the keepers as one ZIP.
 - **Three ways to run it:** a Streamlit dashboard, a CLI, and a folder watcher that processes new videos as they arrive.
 - **Robust by design:** a missing optional model disables only that detector, and the error is reported in the results instead of crashing the run.
 
@@ -36,7 +37,8 @@ flowchart LR
     T --> SD[AI judge via Ollama<br/>or keyword fallback]
     AD & VD & SD --> TL[Timeline fusion<br/>weighted curves, adaptive threshold]
     TL --> R[Refine to sentences<br/>split ≤ max length]
-    R --> RK[Rank<br/>agreement boost · hook · pattern memory]
+    R --> RK[Rank<br/>agreement · AI judge · hook]
+    RK --> TT[AI titles + hashtags]
     RK --> C[FFmpeg cutter<br/>clips · captions · JSON]
     C --> VR[Vertical reframe<br/>pose tracking → smooth crop path]
 ```
@@ -46,9 +48,10 @@ flowchart LR
 3. **Detect.** Each detector emits `(timestamp, score 0–100)` events. Scores are normalized per video (e.g. loudness relative to the video's own loudest 1%).
 4. **Fuse** ([`scoring/timeline.py`](src/viral_detector/scoring/timeline.py)). Events are spread onto a 0.5 s grid per detector, weighted, averaged and smoothed. Moments are the regions at or above the video's 80th percentile (and an absolute floor).
 5. **Refine.** Each region grows to the nearest sentence boundaries (bounded), overlaps are merged, and anything longer than `max_clip_duration` is split at the longest pause.
-6. **Rank.** The score is (0.6 × peak + 0.4 × mean) × *corroboration*, where corroboration grows with the number of detectors that agree (1 → 0.5, 2 → 0.75, 3 → 0.875…). Detector scores are relative to the video but capped by absolute reference levels (e.g. loudness must be ~3× the normal speaking level, sustained for about a second), so a calm video can't manufacture spikes. An optional XGBoost model and cross-video pattern memory can adjust the score further. The AI judge is trusted to carry a moment on its own (score ≥ 0.7 × its rating), so a quiet but great moment can still rank: 8/10 gives an A, 5–7 a B. Tiers are **hybrid**: by rank within the video (top 20% / next 40% / rest), but A needs a score ≥ 50 and B ≥ 30.
-7. **Cut.** Clips that start on a keyframe are stream-copied losslessly; the rest are re-encoded for frame accuracy.
-8. **Reframe** ([`clipping/reframe.py`](src/viral_detector/clipping/reframe.py)). For vertical exports, the clip is sampled every 0.5 s. YOLOv8-pose finds people and their heads, the tracker sticks with the current speaker, and the positions become a crop path: small movements are ignored, drifts become smooth pans, and shot changes become hard cuts. The path is compiled into a single FFmpeg `crop` expression, so there's one encode pass.
+6. **Rank.** The score is (0.6 × peak + 0.4 × mean) × *corroboration*, where corroboration grows with the number of detectors that agree (1 → 0.5, 2 → 0.75, 3 → 0.875…). Detector scores are relative to the video but capped by absolute reference levels (e.g. loudness must be ~3× the normal speaking level, sustained for about a second), so a calm video can't manufacture spikes. The AI judge is trusted to carry a moment on its own (score ≥ 0.7 × its rating), so a quiet but great moment can still rank: 8/10 gives an A, 5–7 a B. Tiers are **hybrid**: by rank within the video (top 20% / next 40% / rest), but A needs a score ≥ 50 and B ≥ 30.
+7. **Write post text.** For the final clips only, the AI writes a title (≤ 60 characters) and 3–5 hashtags from each clip's exact transcript, so it's a few extra requests per video, cached like the ratings.
+8. **Cut.** Clips that start on a keyframe are stream-copied losslessly; the rest are re-encoded for frame accuracy. Styled captions are burned in *after* the vertical crop, so they're never cut off.
+9. **Reframe** ([`clipping/reframe.py`](src/viral_detector/clipping/reframe.py)). For vertical exports, the clip is sampled every 0.5 s. YOLOv8-pose finds people and their heads, the tracker sticks with the current speaker, and the positions become a crop path: small movements are ignored, drifts become smooth pans, and shot changes become hard cuts. The path is compiled into a single FFmpeg `crop` expression, so there's one encode pass.
 
 ## Modes
 
@@ -56,7 +59,7 @@ flowchart LR
 |---|---|---|---|
 | `fast` | audio energy, motion, scene cuts | none | quick previews, gaming, no speech |
 | `balanced` (default) | + face emotion, **AI judge** (or keyword speech detectors as fallback), hook | `base` | podcasts, interviews |
-| `full` | + silence, CLIP, humor model, Phi-3 narrative re-scoring | `small` | best quality, needs a strong machine |
+| `full` | + silence and object detection, AI judge reads twice as densely (10 s steps) | `small` | best quality, slower |
 
 Content profiles (`podcast`, `gaming`, `reaction`) re-weight the detectors; `gaming` also enables object detection (YOLO), which is noise for talking-head content. Face emotion is the slowest detector, so turn it off with `--no-face` (or the dashboard checkbox) when faces don't matter.
 
@@ -94,14 +97,19 @@ ollama pull qwen2.5:3b                # ~2 GB, fits a 4 GB GPU
 
 Set the `OLLAMA_MODELS` environment variable first if you want models stored on another drive. Any Ollama model works (`--ai-model llama3.2:3b`); without Ollama the tool uses its keyword detectors.
 
-### Manual (any OS)
+### Manual
+
+**Exact tested versions** (Windows, Python 3.11, NVIDIA GPU): every dependency is pinned in
+[`requirements-lock.txt`](requirements-lock.txt), so a fresh install gets the combination this project was tested with.
 
 ```bash
 python -m venv venv
-source venv/bin/activate                     # Windows: venv\Scripts\activate
-pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126   # GPU; omit the URL for CPU
-pip install -r requirements.txt              # installs this package in editable mode
+venv\Scripts\activate                         # Linux/macOS: source venv/bin/activate
+pip install -r requirements-lock.txt          # pinned, includes CUDA 12.6 PyTorch
+pip install -e . --no-deps
 ```
+
+**Any other OS / Python / CPU-only:** `pip install torch torchvision` (add `--index-url https://download.pytorch.org/whl/cu126` for an NVIDIA GPU), then `pip install -r requirements.txt`. `pyproject.toml` sets minimum versions; in particular, PyTorch ≥ 2.7 is required for GPU transcription (older builds ship a cuDNN that crashes alongside faster-whisper, so the tool falls back to the CPU).
 
 If FFmpeg isn't on your `PATH`, set `FFMPEG_PATH` and `FFPROBE_PATH` to the executables.
 
@@ -113,7 +121,7 @@ If FFmpeg isn't on your `PATH`, set `FFMPEG_PATH` and `FFPROBE_PATH` to the exec
 streamlit run app/streamlit_app.py           # or scripts\run_dashboard.bat on Windows
 ```
 
-Upload a video (or pick one from the input folder), choose a mode, and click **Analyze**. The **Results** tab shows each moment with a thumbnail, score and reasons, the wide and vertical clips, and captions. Mark clips ✅ Keep or ❌ Reject (saved to `review.json`, so decisions survive restarts), filter the list, and download the kept clips as a ZIP. Uploads up to 4 GB are allowed (see `.streamlit/config.toml`).
+Upload a video (or pick one from the input folder), choose your settings and click **Analyze in background**. Jobs run one at a time on a worker thread while a live panel shows progress, so you can queue more videos or review earlier results meanwhile. The **Results** tab lists every past analysis in the output folder. Each clip shows its AI title and hashtags (with a copy button), the AI's verdict, the wide and vertical clips, and captions. Mark clips ✅ Keep or ❌ Reject (saved to `review.json`), adjust start/end and **Re-cut**, and download the kept clips as a ZIP. Uploads up to 4 GB are allowed (see `.streamlit/config.toml`).
 
 ### Command line
 
@@ -148,26 +156,27 @@ for m in result.moments:
 ```text
 clips/
 └── podcast/
-    ├── report.json              # summary + every moment
+    ├── report.json              # summary, every moment and the transcript (dashboard re-cuts use it)
     ├── review.json              # your keep / reject decisions (dashboard)
     ├── podcast_kept.zip         # created when you download from the dashboard
     ├── A/
     │   ├── podcast_A_001.mp4
     │   ├── podcast_A_001_vertical.mp4   # with --vertical (9:16, follows the speaker)
-    │   ├── podcast_A_001.srt    # with --captions srt
-    │   └── podcast_A_001.json   # score, timing, per-detector scores, explanations
+    │   ├── podcast_A_001.srt    # with --captions srt or burn (burn also draws styled captions into the videos)
+    │   └── podcast_A_001.json   # score, timing, AI title/hashtags/verdict, per-detector scores
     ├── B/ …
     └── C/ …
 ```
 
 ```json
 {
-  "clip": "podcast_A_001.mp4", "tier": "A", "score": 68.51,
-  "start_time": 27.25, "end_time": 46.25, "duration": 19.0, "peak_time": 29.0,
-  "method_scores": {"audio_energy": 100.0, "motion_intensity": 100.0,
-                    "emotional_phrase": 69.75, "shocking_statement": 60.0},
-  "explanations": ["Sudden audio spike", "Rapid motion or action",
-                   "Intense emotional language", "Shocking or surprising statement"]
+  "clip": "podcast_A_001.mp4", "tier": "A", "score": 85.05,
+  "start_time": 24.87, "end_time": 41.39, "duration": 16.52, "peak_time": 40.0,
+  "title": "PLAN LESS? YES, IT WORKS!",
+  "hashtags": ["#mindsetshift", "#productivityhacks", "#lifestyleadvice", "#inspiration", "#lifestyle"],
+  "ai_reason": "Surprising claim about reducing planning leading to unexpected success.",
+  "method_scores": {"audio_energy": 100.0, "motion_intensity": 100.0, "llm_judge": 70.0},
+  "files": {"clip": "podcast_A_001.mp4", "vertical": "podcast_A_001_vertical.mp4", "srt": "podcast_A_001.srt"}
 }
 ```
 
@@ -179,16 +188,18 @@ clips/
 │   ├── pipeline.py               # analyze → rank → cut, shared by every interface
 │   ├── analyzer.py               # runs detectors in parallel, collects events
 │   ├── review.py                 # keep/reject decisions and ZIP export
+│   ├── jobs.py                   # background job queue used by the dashboard
 │   ├── llm/                      # Ollama client + AI judge (windows, rubric, cache)
 │   ├── cli.py · watcher.py       # command line and folder watcher
 │   ├── config.py · models.py     # settings and data types
 │   ├── dsp.py                    # small numpy signal helpers
 │   ├── media/                    # probe, audio extraction, frame fan-out, transcription, file discovery
-│   ├── detectors/                # audio, visual, speech, hook, narrative + registry
-│   ├── scoring/                  # timeline fusion, pattern memory, optional ML model
-│   └── clipping/                 # FFmpeg cutter, SRT/ASS captions, vertical reframing
+│   ├── detectors/                # audio, visual, AI judge, keyword fallback, hook + registry
+│   ├── scoring/                  # timeline fusion, corroboration, tiers
+│   └── clipping/                 # FFmpeg cutter + re-cut, SRT and styled captions, vertical reframing
 ├── tests/                        # unit tests for the pure logic (numpy only)
 ├── scripts/                      # Windows setup and launcher
+├── requirements-lock.txt         # exact tested versions
 └── pyproject.toml
 ```
 
@@ -196,7 +207,7 @@ clips/
 
 ```bash
 pip install -e .[dev]
-pytest                 # 80 unit tests: scoring and tiers, AI judge (with a fake Ollama), reframing, review/ZIP, captions, config, CLI, DSP
+pytest                 # 86 unit tests: scoring and tiers, AI judge and titles (fake Ollama), captions, reframing, jobs, review/ZIP, reports, config, CLI
 ruff check src tests app
 ```
 
@@ -217,7 +228,8 @@ CI runs lint and tests on Python 3.10–3.12 for every push.
 - [ ] Evaluation set using real audience retention data (e.g. YouTube "most replayed"), with precision@k against baselines
 - [ ] Learn fusion weights from that data instead of hand-tuning
 - [x] Local LLM judge of transcript windows with structured output
-- [ ] AI-generated titles and hashtags per clip
+- [x] AI-generated titles and hashtags per clip
+- [x] Styled burned-in captions with word highlighting
 - [x] Speaker-following 9:16 reframing
 - [ ] Active-speaker detection (lip movement / audio direction) for two-person shots
 - [ ] Docker image

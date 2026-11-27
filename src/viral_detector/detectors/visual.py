@@ -1,4 +1,4 @@
-"""Visual detectors: motion, scene cuts, facial emotion, objects (YOLO) and CLIP scene understanding."""
+"""Visual detectors: motion, scene cuts, facial emotion and objects (YOLO)."""
 import os
 import threading
 from pathlib import Path
@@ -9,7 +9,7 @@ import numpy as np
 from ..config import DetectionConfig, DetectionMethod
 from ..dsp import percentile_scale
 from ..models import DetectionResult
-from .base import Detector, VisualDetector, cuda_available
+from .base import VisualDetector, cuda_available
 
 
 class MotionDetector(VisualDetector):
@@ -186,73 +186,4 @@ class ObjectDetector(VisualDetector):
             if len(frames) >= self.BATCH:
                 flush()
         flush()
-        return self.cooldown(results)
-
-
-class VideoUnderstandingDetector(Detector):
-    """Zero-shot CLIP: how strongly sampled frames match 'viral' scene prompts (full mode)."""
-    _model = None
-    _processor = None
-    _lock = threading.Lock()
-    PROMPTS = ["funny moment", "emotional crying scene", "argument or fight",
-               "surprising shocking moment", "high action movement", "crowd reaction"]
-
-    def __init__(self, config: DetectionConfig):
-        super().__init__(config, DetectionMethod.VIDEO_UNDERSTANDING)
-
-    def _load(self):
-        with VideoUnderstandingDetector._lock:
-            if VideoUnderstandingDetector._model is None:
-                from transformers import CLIPModel, CLIPProcessor
-                VideoUnderstandingDetector._processor = CLIPProcessor.from_pretrained("openai/clip-vit-base-patch32")
-                model = CLIPModel.from_pretrained("openai/clip-vit-base-patch32")
-                if self.config.use_gpu and cuda_available():
-                    model = model.to("cuda")
-                VideoUnderstandingDetector._model = model.eval()
-        return VideoUnderstandingDetector._model, VideoUnderstandingDetector._processor
-
-    def analyze(self, video_path: Path) -> list[DetectionResult]:
-        import torch
-        from PIL import Image
-        model, processor = self._load()
-        device = next(model.parameters()).device
-        cap = cv2.VideoCapture(str(Path(video_path).resolve()))
-        results: list[DetectionResult] = []
-        try:
-            if not cap.isOpened():
-                return []
-            fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-            interval = max(1, int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) // max(1, self.config.clip_max_frames))
-            images, stamps, idx = [], [], 0
-
-            def flush():
-                if not images:
-                    return
-                inputs = processor(text=self.PROMPTS, images=images, return_tensors="pt", padding=True)
-                inputs = {k: v.to(device) for k, v in inputs.items()}
-                with torch.no_grad():
-                    probs = model(**inputs).logits_per_image.softmax(dim=1)
-                for ts, p in zip(stamps, probs):
-                    best = float(p.max().cpu().item())
-                    if best * 100 > 30.0:
-                        results.append(self.result(ts, best * 100, best))
-                images.clear()
-                stamps.clear()
-
-            while True:
-                if idx % interval == 0:
-                    ok, frame = cap.read()
-                    if not ok:
-                        break
-                    small = cv2.resize(frame, (224, max(1, int(frame.shape[0] * 224 / frame.shape[1]))))
-                    images.append(Image.fromarray(cv2.cvtColor(small, cv2.COLOR_BGR2RGB)))
-                    stamps.append(idx / fps)
-                    if len(images) >= self.config.clip_batch_size:
-                        flush()
-                elif not cap.grab():
-                    break
-                idx += 1
-            flush()
-        finally:
-            cap.release()
         return self.cooldown(results)

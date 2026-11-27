@@ -35,7 +35,11 @@ class ViralMoment:
     peak_score: float = 0.0
     explanations: list[str] = field(default_factory=list)
     ai_reason: str | None = None   # the AI judge's one-line verdict, if it ran
+    ai_title: str | None = None    # AI-written post title
+    ai_hashtags: list[str] = field(default_factory=list)
     # Filled in by VideoCutter
+    clip_start: float | None = None   # actual cut (may be padded vs start_time/end_time)
+    clip_end: float | None = None
     clip_path: str | None = None
     vertical_path: str | None = None
     srt_path: str | None = None
