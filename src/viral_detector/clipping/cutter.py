@@ -24,6 +24,38 @@ def _run(cmd: list[str], timeout: int, cwd: Path | None = None) -> subprocess.Co
                           stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace")
 
 
+MP4_COPY_VIDEO = {"h264", "hevc"}
+MP4_COPY_AUDIO = {"aac", "mp3"}
+
+
+def mp4_copy_safe(codecs_csv: str) -> bool:
+    """True when ffprobe's 'codec_name,codec_type' lines describe streams that play from an .mp4 everywhere."""
+    video = audio = None
+    for line in codecs_csv.splitlines():
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) < 2:
+            continue
+        name, kind = (parts[0], parts[1]) if parts[1] in ("video", "audio") else (parts[1], parts[0])
+        if kind == "video" and video is None:
+            video = name
+        elif kind == "audio" and audio is None:
+            audio = name
+    return video in MP4_COPY_VIDEO and (audio is None or audio in MP4_COPY_AUDIO)
+
+
+def parse_keyframe_packets(packets_csv: str) -> list[float]:
+    """Times of keyframe packets from ffprobe 'pts_time,flags' lines (flags contain 'K')."""
+    out = []
+    for line in packets_csv.splitlines():
+        parts = line.strip().split(",")
+        if len(parts) >= 2 and "K" in parts[1]:
+            try:
+                out.append(float(parts[0]))
+            except ValueError:
+                continue
+    return sorted(out)
+
+
 class VideoCutter:
     _keyframe_cache: dict[str, list[float]] = {}
     _cache_lock = threading.Lock()
@@ -37,22 +69,24 @@ class VideoCutter:
 
     # ------------------------------------------------------------ keyframes
     def keyframes(self, video: Path) -> list[float]:
+        """Keyframe times where a clip may be stream-copied. Empty (so every clip is re-encoded) when the
+        source's codecs don't belong in an .mp4 (e.g. VP9/Opus from YouTube) or the probe fails."""
         key = str(video)
         with self._cache_lock:
             if key in self._keyframe_cache:
                 return self._keyframe_cache[key]
-        # -skip_frame nokey only decodes keyframes, so this is fast even for long videos
-        cmd = [str(self.config.ffprobe_path), "-v", "error", "-select_streams", "v:0", "-skip_frame", "nokey",
-               "-show_entries", "frame=pts_time,best_effort_timestamp_time", "-of", "csv=p=0", key]
         frames: list[float] = []
         try:
-            for line in _run(cmd, timeout=300).stdout.splitlines():
-                for part in line.split(","):
-                    try:
-                        frames.append(float(part))
-                        break
-                    except ValueError:
-                        continue
+            codecs = _run([str(self.config.ffprobe_path), "-v", "error", "-show_entries",
+                           "stream=codec_type,codec_name", "-of", "csv=p=0", key], timeout=60).stdout
+            if mp4_copy_safe(codecs):
+                # Packet flags are read from the container without decoding: fast, and correct for every codec
+                # (-skip_frame nokey is ignored by some decoders, e.g. VP9, which then lists every frame).
+                packets = _run([str(self.config.ffprobe_path), "-v", "error", "-select_streams", "v:0",
+                                "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0", key], timeout=300).stdout
+                frames = parse_keyframe_packets(packets)
+            else:
+                logger.info(f"{Path(key).name}: codecs can't be copied into .mp4, clips will be re-encoded")
         except Exception as e:
             logger.warning(f"Keyframe probe failed ({e}); all clips will be re-encoded")
         frames.sort()
