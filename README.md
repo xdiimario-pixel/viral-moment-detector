@@ -19,6 +19,7 @@ $ viral-detector analyze podcast.mp4 --gpu --vertical --captions burn
 - **Natural cut points:** Whisper word timestamps are regrouped into real sentences, so clips start and end on sentence boundaries. Long moments are split at pauses, never longer than your limit.
 - **Vertical clips that follow the speaker:** 9:16 (or 4:5 / 1:1) exports for TikTok, Reels and Shorts. YOLOv8-pose finds each person's head (it works in profile too), and a smoothed virtual camera ignores small movements, pans when the speaker drifts, and cuts instantly when the shot changes. Wide shots of two people far apart, where any crop would show the wrong person half the time, switch to the whole frame over a blurred fill, shot by shot.
 - **Honest tiers:** a signal only counts as evidence if it stands out from the rest of the video (motion that's "on" all through a talk proves nothing), and when the AI judge ran, an A also needs it to rate the words 8/10 or more. A calm video yields B/C clips, or none, instead of always an "A".
+- **As many clips as the video deserves:** about one per 3.5 minutes of video (at least 3, up to your maximum), so a 25-minute talk gives ~7 strong clips instead of 20 padded with filler. `--fixed-count` (or the dashboard toggle) always makes the maximum.
 - **No filler clips:** the AI reads each candidate clip's own words and drops intros, thank-yous and moderator handoffs.
 - **The AI compares clips side by side:** a small model can't score one clip reliably, but it can say which of four clips is best. The top candidates are compared in shuffled groups (each shown in both orders) and that order is merged with the score order.
 - **Ready to post:** for every clip, an **AI-written title and hashtags**, plus **bold TikTok-style captions burned in with the spoken word highlighted** (sized separately for the wide and vertical versions), an `.srt` file and JSON metadata.
@@ -160,6 +161,7 @@ viral-detector watch  -i ~/Videos/inbox -o clips/ --profile podcast # keep watch
 viral-detector add-hook "here's the crazy part"                     # custom hook phrase
 viral-detector analyze talk.mp4 --vertical 4:5 --no-tracking       # 4:5 centre crop instead of 9:16 tracking
 viral-detector analyze charla.mp4 --language es                    # set the spoken language (default: auto-detect)
+viral-detector analyze talk.mp4 --max-moments 10 --fixed-count      # exactly 10 clips, whatever the length
 viral-detector analyze talk.mp4 --methods audio shocking --no-cut   # pick detectors, analyze only
 ```
 
@@ -237,7 +239,7 @@ clips/
 
 ```bash
 pip install -e .[dev]
-pytest                 # 127 unit tests: scoring and tiers, clip check and comparison, sentence snapping, wide-shot layout, AI judge and titles (fake Ollama), captions, reframing, Studio specs and cuts, jobs and stages, review/ZIP, reports, config, CLI
+pytest                 # 131 unit tests: scoring and tiers, clip check and comparison, sentence snapping, wide-shot layout, AI judge and titles (fake Ollama), captions, reframing, Studio specs and cuts, jobs and stages, review/ZIP, reports, config, CLI
 ruff check src tests app
 ```
 

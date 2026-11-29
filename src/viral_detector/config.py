@@ -102,6 +102,18 @@ class DetectionConfig:
     merge_gap_sec: float = 3.0          # hot regions closer than this are merged
     touch_merge_sec: float = 1.0        # final clips this close (after sentence snapping) become one
     max_moments: int = 20               # keep at most this many moments per video
+    # A 25-minute talk doesn't have 20 shareable moments: by default the clip count follows the
+    # video's length (about one per `minutes_per_clip`, at least `min_clips`), capped by max_moments.
+    auto_clip_count: bool = True
+    minutes_per_clip: float = 3.5
+    min_clips: int = 3
+
+    def clip_count(self, duration_sec: float) -> int:
+        """How many clips to keep for a video of this length."""
+        if not self.auto_clip_count:
+            return self.max_moments
+        by_length = round(duration_sec / 60.0 / max(self.minutes_per_clip, 0.1))
+        return max(1, min(self.max_moments, max(self.min_clips, by_length)))
 
     content_profile: ContentProfile | None = None
     _profile_multipliers: dict[DetectionMethod, float] = field(default_factory=dict)

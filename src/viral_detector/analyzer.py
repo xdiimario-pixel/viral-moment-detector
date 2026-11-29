@@ -108,7 +108,10 @@ class MomentAnalyzer:
             moments = self._check_clips(judge, moments, transcript)
             if self.config.clip_compare:
                 moments = self._compare_clips(judge, moments, transcript)
-        moments = moments[: self.config.max_moments]
+        keep = self.config.clip_count(duration)
+        if keep < min(len(moments), self.config.max_moments):
+            logger.info(f"Keeping the best {keep} clips for a {duration / 60:.0f}-minute video")
+        moments = moments[:keep]
         assign_tiers(moments, self.config)
         for m in moments:
             m.explanations = self.explain(m)

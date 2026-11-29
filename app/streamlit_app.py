@@ -187,7 +187,10 @@ with st.sidebar:
         (st.success if ready else st.warning)(f"Ollama ready ({ai_model})" if ready else msg, icon="🤖")
     st.markdown("**Clips**")
     max_clip = st.slider("Maximum clip length (s)", 10, 300, 60, 5)
-    max_moments = st.slider("Maximum clips per video", 1, 50, 10)
+    max_moments = st.slider("Maximum clips per video", 1, 50, 20)
+    auto_count = st.toggle("Fewer clips for shorter videos", value=True,
+                           help="About one clip per 3.5 minutes of video (at least 3), up to the maximum above. "
+                                "Turn off to always get the maximum.")
     captions = st.radio("Captions", list(CAPTION_MODES), index=2,
                         help="Burned-in: bold captions with the spoken word highlighted (.srt written too).")
     vertical = st.toggle("Vertical clips (TikTok / Reels / Shorts)", value=True)
@@ -207,7 +210,7 @@ def build_config() -> DetectionConfig:
         use_llm_judge=use_ai, llm_model=ai_model,
         whisper_language=None if language == "auto" else language,
         content_profile=None if profile == "auto" else ContentProfile(profile),
-        max_clip_duration=float(max_clip), max_moments=max_moments,
+        max_clip_duration=float(max_clip), max_moments=max_moments, auto_clip_count=auto_count,
         add_captions=add_captions, caption_export_srt=srt_only,
         vertical_export=vertical, vertical_aspect=aspect, vertical_tracking=tracking,
     )

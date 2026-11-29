@@ -82,3 +82,20 @@ def test_ai_judge_in_balanced_only_when_enabled(make_config):
     off = make_config(use_llm_judge=False)
     off.apply_mode()
     assert M.LLM_JUDGE not in off.enabled_methods and M.SHOCKING_STATEMENT in off.enabled_methods
+
+
+def test_clip_count_follows_video_length(make_config):
+    cfg = make_config()                                   # max_moments 20, ~1 clip per 3.5 min, at least 3
+    assert cfg.clip_count(10 * 60) == 3                   # short video: the minimum
+    assert cfg.clip_count(25 * 60) == 7                   # the 25-minute talk: 7, not 20
+    assert cfg.clip_count(75 * 60) == 20                  # long video: capped at max_moments
+    assert cfg.clip_count(180 * 60) == 20
+    assert make_config(max_moments=5).clip_count(75 * 60) == 5
+    assert make_config(auto_clip_count=False).clip_count(10 * 60) == 20   # fixed count when asked
+
+
+def test_cli_fixed_count(tmp_path):
+    from viral_detector.cli import build_config, build_parser
+    parse = build_parser().parse_args
+    assert build_config(parse(["batch", "-i", str(tmp_path)]), tmp_path).auto_clip_count
+    assert not build_config(parse(["batch", "-i", str(tmp_path), "--fixed-count"]), tmp_path).auto_clip_count

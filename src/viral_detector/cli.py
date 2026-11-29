@@ -53,7 +53,10 @@ def _add_common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--methods", nargs="+", choices=sorted(METHOD_ALIASES), help="Override the mode's detectors")
     p.add_argument("--gpu", action="store_true", help="Use an NVIDIA GPU where possible")
     p.add_argument("--max-clip", type=float, default=60.0, help="Maximum clip length in seconds")
-    p.add_argument("--max-moments", type=int, default=20, help="Maximum clips per video")
+    p.add_argument("--max-moments", type=int, default=20,
+                   help="Maximum clips per video (by default fewer for short videos: ~1 per 3.5 minutes)")
+    p.add_argument("--fixed-count", action="store_true",
+                   help="Always make --max-moments clips, whatever the video's length")
     p.add_argument("--captions", choices=["srt", "burn"], help="Write .srt files or burn captions into clips")
     p.add_argument("--vertical", nargs="?", const="9:16", choices=["9:16", "4:5", "1:1"],
                    help="Also export vertical clips (default 9:16) that follow the speaker's face")
@@ -95,7 +98,7 @@ def build_config(args: argparse.Namespace, watch_folder: Path) -> DetectionConfi
         ffmpeg_path=find_tool("ffmpeg"), ffprobe_path=find_tool("ffprobe"),
         processing_mode=args.mode, use_gpu=args.gpu,
         content_profile=ContentProfile(args.profile) if args.profile else None,
-        max_clip_duration=args.max_clip, max_moments=args.max_moments,
+        max_clip_duration=args.max_clip, max_moments=args.max_moments, auto_clip_count=not args.fixed_count,
         add_captions=bool(args.captions), caption_export_srt=args.captions == "srt",
         vertical_export=bool(args.vertical), vertical_aspect=args.vertical or "9:16",
         vertical_tracking=not args.no_tracking, use_face_emotion=not args.no_face,
