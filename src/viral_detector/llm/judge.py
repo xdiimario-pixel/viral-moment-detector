@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import threading
 import unicodedata
 from collections.abc import Callable
@@ -66,15 +67,19 @@ RESPONSE_SCHEMA = {
 }
 
 
-COPY_PROMPT_VERSION = 4
+COPY_PROMPT_VERSION = 5
 
 COPY_SYSTEM_PROMPT = """You write the post text for short-form video clips (TikTok, Reels, Shorts).
 Always write in the SAME language the transcript is spoken in. Never translate.
 The transcript has no speaker names, and several people may be talking. Do not say who said something
-unless the transcript itself makes it clear. Never invent names, dates, years or numbers.
+unless the transcript itself makes it clear. A sentence starting with a title or name followed by a comma
+("Senator, we run ads.") is someone talking TO that person, not that person talking.
+Never invent names, dates, years or numbers.
 For each clip transcript write:
-- title: a scroll-stopping title, max 60 characters. Specific and
-  curiosity-driven, no clickbait lies, no quotes around it, at most one emoji.
+- title: a scroll-stopping title, max 60 characters, built around the clip's most striking line: quote
+  or paraphrase the punchline, reveal or bold claim (a short quote in quotation marks works well).
+  Don't just name the topic ("Facebook's business model" is weak; "'We run ads'" is strong).
+  No clickbait lies, at most one emoji.
 - hashtags: 3 to 5 relevant hashtags, lowercase, no spaces, mixing one broad and several niche ones."""
 
 COPY_SCHEMA = {
@@ -180,6 +185,58 @@ def combine_rankings(n: int, *rankings: list[int], k: int = 10) -> list[int]:
     return sorted(range(n), key=lambda i: -sum(1 / (k + p.get(i, n + 1)) for p in pos))
 
 
+TRIM_PROMPT_VERSION = 1
+
+TRIM_SYSTEM_PROMPT = """You are a short-form video editor tightening one clip. You get numbered sentences
+from a transcript with each one's length in seconds; the current clip is marked. Pick the first and last
+sentence of the best version of this clip:
+- Start on the hook: the question that the moment answers, or the first line of the bold claim. Never
+  start after the sentence that holds the main punchline or bold statement; include it.
+- End right after the payoff: the answer, punchline or conclusion. Do not run on into a new topic, a new
+  question, thanks or logistics.
+- Keep the clip's main point, and keep it between 10 and 60 seconds long."""
+
+TRIM_SCHEMA = {"type": "object", "properties": {"first": {"type": "integer"}, "last": {"type": "integer"}},
+               "required": ["first", "last"]}
+
+
+def parse_trim(data: dict, n: int) -> tuple[int, int] | None:
+    """(first, last) 1-based sentence numbers, or None if missing or out of range."""
+    try:
+        first, last = int(data["first"]), int(data["last"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return (first, last) if 1 <= first <= last <= n else None
+
+
+def trim_prompt(sentences: list[tuple[str, float]], clip_first: int, clip_last: int) -> str:
+    """Numbered sentences (1-based) with durations; the current clip's range is marked."""
+    lines = [f"The current clip is sentences {clip_first}-{clip_last}.\n"]
+    for k, (text, secs) in enumerate(sentences, 1):
+        mark = " (in clip)" if clip_first <= k <= clip_last else ""
+        lines.append(f"[{k}] ({secs:.0f}s){mark} {text}")
+    return "\n".join(lines)
+
+
+ROLE_WORDS = ("senator", "chairman", "chairwoman", "congressman", "congresswoman", "representative",
+              "president", "minister", "governor", "judge", "professor", "doctor", "host", "moderator")
+
+
+def misattributed_roles(title: str, text: str) -> list[str]:
+    """Role words in the title ("Senator Explains...") that the transcript only uses to address someone
+    ("Senator, we run ads."). The title then credits the listener with the speaker's words."""
+    out = []
+    lower_text = text.lower()
+    for role in ROLE_WORDS:
+        if role not in title.lower():
+            continue
+        uses = [m.end() for m in re.finditer(rf"\b{role}\b", lower_text)]
+        addressed = [e for e in uses if lower_text[e:e + 1] in (",", ".", "?", "!")]
+        if not uses or len(addressed) == len(uses):
+            out.append(role.capitalize())
+    return out
+
+
 def looks_like_hashtags(title: str) -> bool:
     """A 'title' that is really a list of hashtags."""
     words = title.split()
@@ -247,6 +304,17 @@ def matches_language(copy: str, source: str) -> bool:
     return _scripts(copy) <= _scripts(source) if _scripts(source) else True
 
 
+def shorten_title(title: str, limit: int = 70) -> str:
+    """Cut an over-long title at a word boundary, and drop a quote left open by the cut."""
+    if len(title) <= limit:
+        return title
+    cut = title[:limit].rsplit(" ", 1)[0].rstrip(" ,;:-")
+    for q in ("'", '"', "“"):
+        if cut.count(q) % 2:
+            cut = cut[:cut.rfind(q)].rstrip(" ,;:-")
+    return cut or title[:limit]
+
+
 def parse_copy(data: dict, expected_ids: set[int], max_tags: int = 5) -> dict[int, ClipCopy]:
     """Validated title + hashtags per clip id."""
     out: dict[int, ClipCopy] = {}
@@ -255,7 +323,7 @@ def parse_copy(data: dict, expected_ids: set[int], max_tags: int = 5) -> dict[in
             cid = int(item["id"])
             if cid not in expected_ids:
                 continue
-            title = " ".join(str(item.get("title", "")).split()).strip(" \"'")[:80]
+            title = shorten_title(" ".join(str(item.get("title", "")).split()).strip(" \"'"))
             tags: list[str] = []
             for raw in item.get("hashtags", []) or []:
                 tag = clean_hashtag(raw)
@@ -360,7 +428,8 @@ class JudgeCache:
 
     @staticmethod
     def key(model: str, text: str, kind: str = "judge") -> str:
-        version = {"judge": PROMPT_VERSION, "copy": COPY_PROMPT_VERSION, "clip": CLIP_PROMPT_VERSION}[kind]
+        version = {"judge": PROMPT_VERSION, "copy": COPY_PROMPT_VERSION, "clip": CLIP_PROMPT_VERSION,
+                   "trim": TRIM_PROMPT_VERSION}[kind]
         return hashlib.sha1(f"{kind}|{model}|{version}|{text}".encode()).hexdigest()
 
     def get(self, model: str, text: str) -> Judgement | None:
@@ -370,6 +439,14 @@ class JudgeCache:
     def put(self, model: str, text: str, judgement: Judgement) -> None:
         with self._lock:
             self._data[self.key(model, text)] = asdict(judgement)
+
+    def get_trim(self, model: str, text: str) -> tuple[int, int] | None:
+        raw = self._data.get(self.key(model, text, "trim"))
+        return (int(raw[0]), int(raw[1])) if raw else None
+
+    def put_trim(self, model: str, text: str, span: tuple[int, int]) -> None:
+        with self._lock:
+            self._data[self.key(model, text, "trim")] = list(span)
 
     def get_copy(self, model: str, text: str) -> ClipCopy | None:
         raw = self._data.get(self.key(model, text, "copy"))
@@ -465,13 +542,22 @@ class TranscriptJudge:
                 continue
             prompt = ("Write a title and hashtags for this clip, in the language the transcript is spoken in.\n\n"
                       f"[id {cid}]\n{text[:1500]}\n")
-            try:
-                data = self.client.chat_json(self.model, COPY_SYSTEM_PROMPT, prompt, COPY_SCHEMA,
-                                             options=self.options)
-                copy = parse_copy(data, {cid}).get(cid)
-            except Exception as e:
-                logger.warning(f"AI title failed for clip {cid}: {e}")
-                continue
+            copy = None
+            for attempt in range(2):
+                try:
+                    data = self.client.chat_json(self.model, COPY_SYSTEM_PROMPT, prompt, COPY_SCHEMA,
+                                                 options=self.options)
+                    got = parse_copy(data, {cid}).get(cid)
+                except Exception as e:
+                    logger.warning(f"AI title failed for clip {cid}: {e}")
+                    break
+                wrong = misattributed_roles(got.title, text) if got else []
+                if got and (not wrong or attempt == 1):
+                    copy = got if not wrong else None
+                    break
+                if wrong:   # one retry, naming the mistake
+                    prompt += (f"\nThe title must not say {', '.join(wrong)} said or did anything: in this clip "
+                               f"they are only being addressed.\n")
             if not copy:
                 continue
             if looks_like_hashtags(copy.title):
@@ -483,6 +569,29 @@ class TranscriptJudge:
             copy = ClipCopy(title=copy.title, hashtags=relevant_hashtags(copy.hashtags, text))
             out[cid] = copy
             self.cache.put_copy(self.model, text, copy)
+        self.cache.save()
+        return out
+
+    # ------------------------------------------------------------ clip trim
+    def trim_clips(self, items: list[tuple[int, list[tuple[str, float]], int, int]]) -> dict[int, tuple[int, int]]:
+        """Best (first, last) sentence for each (id, sentences with seconds, clip_first, clip_last).
+        One clip per request; cached by the prompt text."""
+        out: dict[int, tuple[int, int]] = {}
+        for cid, sentences, first, last in items:
+            prompt = trim_prompt(sentences, first, last)
+            cached = self.cache.get_trim(self.model, prompt)
+            if cached:
+                out[cid] = cached
+                continue
+            try:
+                got = parse_trim(self.client.chat_json(self.model, TRIM_SYSTEM_PROMPT, prompt, TRIM_SCHEMA,
+                                                       options=self.options), len(sentences))
+            except Exception as e:
+                logger.warning(f"AI trim failed for clip {cid}: {e}")
+                continue
+            if got:
+                out[cid] = got
+                self.cache.put_trim(self.model, prompt, got)
         self.cache.save()
         return out
 

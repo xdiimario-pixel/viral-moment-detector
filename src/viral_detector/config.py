@@ -139,6 +139,9 @@ class DetectionConfig:
     clip_compare: bool = True               # AI also compares the top candidates side by side
     clip_compare_pool: int = 40             # ...this many of them
     clip_compare_rounds: int = 6            # ...each in this many groups (x2 orders)
+    # Off by default: tried on three videos, the 3B model improved ~4 of 25 clips it changed but cut
+    # ~12 mid-sentence or dropped the punchline ("So, it doesn't."). Needs a stronger model.
+    clip_trim: bool = False                 # AI tightens each final clip (start on hook, end after payoff)
     tier_a_ai_score: float = 80.0           # when the AI judge ran, an A also needs its rating >= this (8/10)
     # Signals trusted to carry a moment on their own: score >= weight x signal. The AI judge reads
     # the words, so a calm but great moment (a quiet hot take) can still rank: 8/10 -> A, 5-7 -> B.

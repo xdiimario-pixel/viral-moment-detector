@@ -120,6 +120,8 @@ class MomentAnalyzer:
                 m.ai_reason = verdict[0]
                 m.explanations = [f"AI: {verdict[0]}"] + [e for e in m.explanations
                                                           if e != EXPLANATIONS["llm_judge"]]
+        if judge and transcript and moments and self.config.clip_trim:
+            self._trim_clips(judge, moments, transcript)
         if judge and transcript and moments:
             stage(0.68, "Writing titles and hashtags")
             self._write_copy(judge, moments, transcript)
@@ -190,6 +192,39 @@ class MomentAnalyzer:
             m.combined_score = score
         logger.info(f"AI comparison re-ordered the top {len(pool)} candidates")
         return merged + moments[len(pool):]
+
+    def _trim_clips(self, judge: LLMJudgeDetector, moments: list[ViralMoment], transcript: list[dict],
+                    context: int = 3) -> None:
+        """The AI picks the first and last sentence of each final clip (with a few sentences of context on
+        either side), so it starts on the hook and ends right after the payoff. Its choice is used only
+        if the clip stays 8 s to max length and keeps at least half of the original."""
+        items, spans = [], {}
+        for i, m in enumerate(moments):
+            inside = [k for k, s in enumerate(transcript)
+                      if s["start"] >= m.start_time - 0.5 and s["end"] <= m.end_time + 0.5]
+            if not inside:
+                continue
+            lo, hi = max(0, inside[0] - context), min(len(transcript) - 1, inside[-1] + context)
+            sentences = [(transcript[k]["text"], transcript[k]["end"] - transcript[k]["start"])
+                         for k in range(lo, hi + 1)]
+            items.append((i, sentences, inside[0] - lo + 1, inside[-1] - lo + 1))
+            spans[i] = lo
+        try:
+            picks = judge.trim_clips(items)
+        except Exception as e:
+            self._record_error("clip_trim", e)
+            return
+        pad, changed = self.config.boundary_pad_sec, 0
+        for i, (first, last) in picks.items():
+            m, lo = moments[i], spans[i]
+            start = max(0.0, transcript[lo + first - 1]["start"] - pad)
+            end = transcript[lo + last - 1]["end"] + pad
+            kept = min(end, m.end_time) - max(start, m.start_time)
+            if 8.0 <= end - start <= self.config.max_clip_duration and kept >= 0.5 * (m.end_time - m.start_time):
+                if abs(start - m.start_time) > 0.5 or abs(end - m.end_time) > 0.5:
+                    changed += 1
+                m.start_time, m.end_time, m.duration = start, end, end - start
+        logger.info(f"AI trim adjusted {changed} of {len(moments)} clips")
 
     def _write_copy(self, judge: LLMJudgeDetector, moments: list[ViralMoment], transcript: list[dict]) -> None:
         clips = [(i, self._clip_text(m, transcript)) for i, m in enumerate(moments)]

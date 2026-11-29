@@ -248,3 +248,96 @@ def test_clip_does_not_end_on_an_unanswered_question():
     t2 = t[:3] + [{"start": 20.5, "end": 24, "text": "Why does that matter?"},
                   {"start": 24.5, "end": 30, "text": "Because everyone has a voice."}]
     assert scoring.snap_to_sentences((0.0, 30.0), t2, 40.0, c)[1] == 30 + c.boundary_pad_sec
+
+
+# ----------------------------------------------------------------- titles: who said it
+def test_title_crediting_someone_who_is_only_addressed_is_caught():
+    from viral_detector.llm.judge import misattributed_roles
+    text = "How do you sustain a business model? Senator, we run ads. I see. That's great."
+    assert misattributed_roles("Senator Explains Facebook's Business Model", text) == ["Senator"]
+    assert misattributed_roles("'We run ads': how Facebook stays free", text) == []
+    # a senator who is actually named as speaking ("Senator Hatch asked...") is fine
+    assert misattributed_roles("Senator asks how Facebook stays free",
+                               "Senator Hatch asked how Facebook stays free. Senator, we run ads.") == []
+
+
+class TitleClient:
+    """First answer credits the senator; the retry (which names the mistake) doesn't."""
+    def __init__(self):
+        self.prompts = []
+
+    def chat_json(self, model, system, user, schema, options=None, keep_alive="5m"):
+        self.prompts.append(user)
+        title = "Senator Explains the Business Model" if len(self.prompts) == 1 else "'We run ads'"
+        return {"clips": [{"id": 0, "title": title, "hashtags": ["#facebook", "#ads"]}]}
+
+
+def test_title_is_retried_once_when_it_credits_the_wrong_person():
+    client = TitleClient()
+    out = TranscriptJudge(client, "m", JudgeCache(None)).write_copy(
+        [(0, "How does Facebook make money? Senator, we run ads.")])
+    assert out[0].title == "We run ads" and len(client.prompts) == 2   # fully quoted title: quotes dropped
+    assert "only being addressed" in client.prompts[1]
+
+
+# ----------------------------------------------------------------- AI trim
+def test_parse_trim_and_prompt():
+    from viral_detector.llm.judge import parse_trim, trim_prompt
+    assert parse_trim({"first": 2, "last": 4}, 6) == (2, 4)
+    assert parse_trim({"first": 4, "last": 2}, 6) is None and parse_trim({"first": 1}, 6) is None
+    assert parse_trim({"first": 1, "last": 9}, 6) is None
+    p = trim_prompt([("Hello.", 2.0), ("Big claim.", 5.0), ("Next topic.", 4.0)], 2, 2)
+    assert "sentences 2-2" in p and "[2] (5s) (in clip) Big claim." in p and "[3] (4s) Next topic." in p
+
+
+class FakeTrimJudge:
+    def __init__(self, picks):
+        self.picks, self.items = picks, None
+
+    def trim_clips(self, items):
+        self.items = items
+        return self.picks
+
+
+def _analyzer():
+    from viral_detector.analyzer import MomentAnalyzer
+    a = MomentAnalyzer.__new__(MomentAnalyzer)
+    a.config, a.detector_errors = cfg(), {}
+    return a
+
+
+def test_trim_moves_a_clip_onto_its_hook_and_payoff():
+    from viral_detector.config import ViralityTier
+    from viral_detector.models import ViralMoment
+    t = [{"start": 0, "end": 5, "text": "Earlier point."},
+         {"start": 5, "end": 10, "text": "How do you make money?"},
+         {"start": 10, "end": 16, "text": "We run ads."},
+         {"start": 16, "end": 22, "text": "Whenever a controversy arises, Congress steps in."},
+         {"start": 22, "end": 30, "text": "That has been my experience."}]
+    # the clip is answer + the next topic; the AI moves it to question + answer
+    m = ViralMoment(10.0, 22.0, 12.0, combined_score=50, tier=ViralityTier.TIER_B)
+    judge = FakeTrimJudge({0: (2, 3)})
+    _analyzer()._trim_clips(judge, [m], t)
+    assert judge.items[0][2:] == (3, 4)    # the current clip was sentences 3-4 of the 5 shown
+    assert (m.start_time, m.end_time) == (5 - 0.25, 16 + 0.25)
+    # a trim that would leave under 8 s is refused
+    m = ViralMoment(10.0, 22.0, 12.0, combined_score=50, tier=ViralityTier.TIER_B)
+    _analyzer()._trim_clips(FakeTrimJudge({0: (3, 3)}), [m], t)
+    assert (m.start_time, m.end_time) == (10.0, 22.0)
+
+
+def test_trim_that_throws_away_most_of_the_clip_is_refused():
+    from viral_detector.config import ViralityTier
+    from viral_detector.models import ViralMoment
+    t = [{"start": k * 10.0, "end": k * 10.0 + 9.5, "text": f"Sentence {k}."} for k in range(8)]
+    m = ViralMoment(20.0, 60.0, 40.0, combined_score=50, tier=ViralityTier.TIER_B)
+    _analyzer()._trim_clips(FakeTrimJudge({0: (1, 2)}), [m], t)   # jumps to sentences before the clip
+    assert (m.start_time, m.end_time) == (20.0, 60.0)
+
+
+def test_long_titles_are_cut_at_a_word_and_never_leave_a_quote_open():
+    from viral_detector.llm.judge import shorten_title
+    t = "Overcoming ego for real innovation: 'You know, real innovation happens when you get over yourself'"
+    short = shorten_title(t)
+    assert short == "Overcoming ego for real innovation" and len(short) <= 70
+    assert shorten_title("'We run ads': how Facebook stays free") == "'We run ads': how Facebook stays free"

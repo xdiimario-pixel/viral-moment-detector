@@ -72,3 +72,10 @@ class LLMJudgeDetector(TranscriptDetector):
         judge = TranscriptJudge(self.client, cfg.llm_model, JudgeCache(None), cfg.llm_batch_size)
         return judge.compare_clips(texts, cfg.clip_compare_rounds,
                                    progress=lambda d, t: self.logger.info(f"AI comparison: {d}/{t} groups"))
+
+    def trim_clips(self, items: list[tuple[int, list[tuple[str, float]], int, int]]) -> dict[int, tuple[int, int]]:
+        """AI trim of the final clips: best (first, last) sentence per clip."""
+        cfg = self.config
+        judge = TranscriptJudge(self.client, cfg.llm_model, JudgeCache(cfg.output_folder / CACHE_FILE),
+                                cfg.llm_batch_size)
+        return judge.trim_clips(items)

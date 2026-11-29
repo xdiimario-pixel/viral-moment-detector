@@ -239,7 +239,7 @@ clips/
 
 ```bash
 pip install -e .[dev]
-pytest                 # 131 unit tests: scoring and tiers, clip check and comparison, sentence snapping, wide-shot layout, AI judge and titles (fake Ollama), captions, reframing, Studio specs and cuts, jobs and stages, review/ZIP, reports, config, CLI
+pytest                 # 137 unit tests: scoring and tiers, clip check and comparison, sentence snapping, wide-shot layout, AI judge and titles (fake Ollama), captions, reframing, Studio specs and cuts, jobs and stages, review/ZIP, reports, config, CLI
 ruff check src tests app
 ```
 
