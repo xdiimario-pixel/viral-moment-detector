@@ -7,7 +7,7 @@ from pathlib import Path
 
 CAPTION_MODES = ("styled", "clean", "off")
 POSITIONS = ("top", "middle", "bottom")
-FRAMING_MODES = ("track", "center", "manual")
+FRAMING_MODES = ("track", "center", "manual", "fit")
 
 
 @dataclass

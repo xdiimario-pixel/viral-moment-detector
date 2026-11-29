@@ -101,3 +101,55 @@ def test_people_preferred_over_faces_and_largest_wins():
 def test_sticks_with_current_speaker():
     # B is slightly smaller than A, but we were already following B
     assert choose_subject([PERSON_A, PERSON_B], [], prev_x=1080, frame_w=1280) == 1075
+
+
+def test_two_shot_needs_two_similar_people_too_far_apart_for_one_crop():
+    from viral_detector.clipping.reframe import is_two_shot
+    crop_w = 360   # a 9:16 crop of a 640x360 frame is ~202 px; use a round number here
+    host, guest = (40, 60, 200, 360), (440, 50, 600, 360)          # opposite sides, same size
+    assert is_two_shot([host, guest], crop_w)
+    assert not is_two_shot([host], crop_w)                          # one person: crop and track
+    assert not is_two_shot([host, (440, 300, 470, 360)], crop_w)   # second "person" is tiny (audience)
+    assert not is_two_shot([(200, 60, 320, 360), (330, 60, 450, 360)], crop_w)   # close enough to share a crop
+
+
+def test_fit_filter_layout():
+    from viral_detector.clipping.reframe import fit_filter
+    g = fit_filter(404, 720)
+    assert "scale=404:720:force_original_aspect_ratio=increase,crop=404:720" in g and "boxblur" in g
+    assert "[vfg0]scale=404:-2[vfg]" in g and g.endswith("[v]")
+
+
+def test_fit_segments_smooth_flips_and_drop_short_stretches():
+    from viral_detector.clipping.reframe import fit_segments
+    flags = [False] * 6 + [True] * 10 + [False] * 6 + [True] + [False] * 6   # one long wide shot, one glitch
+    samples = [(i * 0.5, f) for i, f in enumerate(flags)]
+    assert fit_segments(samples) == [(3.0, 8.0)]
+    assert fit_segments([(0.0, True), (0.5, True)]) == []      # under 1.5 s: not worth a layout switch
+
+
+def test_mixed_filter_switches_layout_only_during_wide_shots():
+    from viral_detector.clipping.reframe import mixed_filter
+    g = mixed_filter(404, 720, "100+0*t", 0, [(3.0, 8.0), (12.5, 20.0)])
+    assert "crop=w=404:h=720:x='100+0*t':y=0" in g
+    assert "enable='between(t,3.00,8.00)+between(t,12.50,20.00)'" in g and g.endswith("[v]")
+
+
+def test_small_people_only_counts_as_a_wide_shot():
+    from viral_detector.clipping.reframe import is_two_shot
+    thumbnail = (500, 300, 560, 360)                    # a 60 px tall video-call tile in a 360 px frame
+    assert is_two_shot([thumbnail], 202, frame_h=360)
+    close_up = (200, 20, 440, 360)                       # a real close-up is left to the tracker
+    assert not is_two_shot([close_up, thumbnail], 202, frame_h=360)
+    assert not is_two_shot([], 202, frame_h=360)         # nobody at all: keep the old behaviour
+
+
+def test_light_videos_get_no_analysis_copy(tmp_path):
+    from pathlib import Path
+
+    from viral_detector.media.frames import analysis_proxy
+    # 720p at 30 fps (or 29.97) is read directly; nothing is run, so a bogus ffmpeg path is fine
+    assert analysis_proxy(Path("x.mp4"), Path("no-ffmpeg"), tmp_path, 720, 30.0) is None
+    assert analysis_proxy(Path("x.mp4"), Path("no-ffmpeg"), tmp_path, 360, 29.97) is None
+    # heavy video, but ffmpeg can't run: falls back to the original instead of failing
+    assert analysis_proxy(Path("x.mp4"), Path("no-ffmpeg"), tmp_path, 1080, 60.0) is None

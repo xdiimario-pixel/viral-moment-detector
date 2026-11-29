@@ -14,7 +14,16 @@ from ..config import DetectionConfig, ViralityTier
 from ..media.probe import probe_video
 from ..models import ViralMoment
 from .captions import generate_srt, generate_styled_ass
-from .reframe import choose_subject, crop_size, crop_x_expression, plan_crop_path
+from .reframe import (
+    choose_subject,
+    crop_size,
+    crop_x_expression,
+    fit_filter,
+    fit_segments,
+    is_two_shot,
+    mixed_filter,
+    plan_crop_path,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -321,6 +330,12 @@ class VideoCutter:
 
     def track_subject(self, clip: Path, interval: float = 0.5) -> list[tuple[float, float | None]]:
         """(time, x of the main speaker in source pixels, or None) every `interval` seconds."""
+        return self.track_subjects(clip, interval)[0]
+
+    def track_subjects(self, clip: Path, interval: float = 0.5, crop_w: float | None = None
+                       ) -> tuple[list[tuple[float, float | None]], list[tuple[float, bool]]]:
+        """Speaker samples as in `track_subject`, plus (time, is_two_shot) per sample: two similar-sized
+        people too far apart for one crop of width `crop_w` source pixels."""
         cap = cv2.VideoCapture(str(clip))
         times, frames = [], []
         scale, width = 1.0, 0
@@ -343,14 +358,16 @@ class VideoCutter:
         finally:
             cap.release()
         if not frames:
-            return []
+            return [], []
 
         people = self._detect_people(frames)
         cascade = self._cascade()
         samples: list[tuple[float, float | None]] = []
         prev = None
+        two_shots: list[tuple[float, bool]] = []
         for i, (t, small) in enumerate(zip(times, frames)):
             persons, heads = people[i] if people else ([], [])
+            two_shots.append((t, bool(crop_w) and is_two_shot(persons, crop_w * scale, small.shape[0])))
             if heads:
                 faces = heads   # pose keypoints beat Haar: they work in profile too
             else:
@@ -362,7 +379,7 @@ class VideoCutter:
             if x is not None:
                 prev = x / scale
             samples.append((t, prev if x is not None else None))
-        return samples
+        return samples, two_shots
 
     def make_vertical(self, clip: Path, out: Path | None = None, aspect: str | None = None,
                       mode: str | None = None, x: float = 0.5, preset: str = "veryfast", crf: int = 21
@@ -385,22 +402,36 @@ class VideoCutter:
 
         max_x = info.width - cw
         x_expr = f"{max_x / 2:.1f}"
+        wide: list[tuple[float, float]] = []   # two-shot stretches shown as the whole frame
         if mode == "manual":
             x_expr = f"{max(0.0, min(1.0, x)) * max_x:.1f}"
         elif mode == "track" and cw < info.width:
-            samples = self.track_subject(clip)
+            samples, two_shots = self.track_subjects(clip, crop_w=cw)
             found = sum(1 for _, c in samples if c is not None)
+            wide = fit_segments(two_shots) if self.config.vertical_fit_wide_shots else []
             if found:
                 path = plan_crop_path(samples, info.width, cw)
                 x_expr = crop_x_expression(path)
                 logger.debug(f"{clip.name}: subject in {found}/{len(samples)} samples, {len(path)} camera keypoints")
             else:
                 logger.info(f"{clip.name}: no people found, using centre crop")
+            if wide:
+                share = sum(e - s for s, e in wide) / max(info.duration, 0.1)
+                logger.info(f"{clip.name}: {len(wide)} two-person wide shot(s), {share:.0%} of the clip, "
+                            f"shown whole")
+                if share >= 0.9:
+                    mode, wide = "fit", []
 
         suffix = {"9:16": "vertical", "4:5": "portrait", "1:1": "square"}[aspect]
         out = out or clip.with_name(f"{clip.stem}_{suffix}.mp4")
-        vf = f"crop=w={cw}:h={ch}:x='{x_expr}':y={(info.height - ch) // 2}"
-        cmd = self._ffmpeg + ["-i", str(clip), "-vf", vf, "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
+        y = (info.height - ch) // 2
+        if mode == "fit":
+            video = ["-filter_complex", fit_filter(cw, ch), "-map", "[v]", "-map", "0:a?"]
+        elif wide:
+            video = ["-filter_complex", mixed_filter(cw, ch, x_expr, y, wide), "-map", "[v]", "-map", "0:a?"]
+        else:
+            video = ["-vf", f"crop=w={cw}:h={ch}:x='{x_expr}':y={y}"]
+        cmd = self._ffmpeg + ["-i", str(clip), *video, "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
                               "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", str(out)]
         r = _run(cmd, timeout=600)
         if r.returncode != 0:

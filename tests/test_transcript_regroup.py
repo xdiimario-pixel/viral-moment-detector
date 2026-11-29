@@ -26,3 +26,11 @@ def test_soft_split_at_comma_only_when_long():
     assert [s["text"] for s in short] == ["Well, yes."]
     long = regroup_words(words("one two three four five six seven eight nine ten, eleven twelve."))
     assert len(long) == 2
+
+
+def test_hyphenated_words_are_joined():
+    from viral_detector.media.transcription import regroup_words
+    segs = regroup_words([(0.0, 0.4, " step"), (0.4, 0.6, " in"), (0.6, 0.9, " and"), (0.9, 1.2, " over"),
+                          (1.2, 1.7, "-regulate."), (2.0, 2.3, " On"), (2.3, 2.5, " 9"), (2.5, 2.8, "-11.")])
+    assert segs[0]["text"] == "step in and over-regulate." and segs[1]["text"] == "On 9-11."
+    assert segs[0]["words"][-1] == [0.9, 1.7, "over-regulate."]   # one word, spanning both tokens

@@ -15,7 +15,8 @@ from .detectors import (
     TranscriptDetector,
     build_detectors,
 )
-from .media.frames import FrameProvider, frame_consumer_spec
+from .llm.judge import combine_rankings
+from .media.frames import FrameProvider, analysis_proxy, frame_consumer_spec
 from .media.probe import probe_video
 from .media.transcription import Transcriber
 from .models import DetectionResult, ViralMoment, _round_ts
@@ -28,6 +29,8 @@ Events = dict[float, list[DetectionResult]]
 # Replaced by the AI judge when it is available
 KEYWORD_SPEECH = {DetectionMethod.ARGUMENT_DETECTION, DetectionMethod.EMOTIONAL_PHRASE,
                   DetectionMethod.SHOCKING_STATEMENT}
+
+DROP_KINDS = {"intro", "transition"}   # clip-check labels that mean "filler, not a clip"
 
 EXPLANATIONS = {
     "audio_energy": "Sudden audio spike",
@@ -79,7 +82,7 @@ class MomentAnalyzer:
 
         events: Events = defaultdict(list)
         stage(0.1, "Transcribing and detecting (audio, video, AI judge)")
-        self._run_detectors(video, info.fps, info.frame_count, events)
+        self._run_detectors(video, info, events)
         transcript = self._transcript(video)
         self._run_hook(video, events, transcript, info.duration)
         self._free_gpu()
@@ -88,14 +91,25 @@ class MomentAnalyzer:
             logger.warning("No detector produced any events")
             return [], transcript
 
+        return self.rank_events(events, info.duration, transcript, stage), transcript
+
+    def rank_events(self, events: Events, duration: float, transcript: list[dict] | None,
+                    stage=lambda frac, msg: None) -> list[ViralMoment]:
+        """Detector events -> final moments: fuse, rank, AI clip check, tiers, explanations, titles.
+        Separate from detection so saved events can be re-ranked without re-running the detectors."""
         stage(0.6, "Ranking moments")
-        moments, timeline = detect_moments(events, info.duration, transcript, self.config)
+        moments, timeline = detect_moments(events, duration, transcript, self.config)
         self.last_timeline = timeline.compact()
-        self._rank(video, moments, events)
+        self._rank(moments, events)
         moments.sort(key=lambda m: m.combined_score, reverse=True)
+        judge = self._judge()
+        if judge and transcript and self.config.clip_check:
+            stage(0.64, "Checking clips")
+            moments = self._check_clips(judge, moments, transcript)
+            if self.config.clip_compare:
+                moments = self._compare_clips(judge, moments, transcript)
         moments = moments[: self.config.max_moments]
         assign_tiers(moments, self.config)
-        judge = self._judge()
         for m in moments:
             m.explanations = self.explain(m)
             verdict = judge.reason_for(m.start_time, m.end_time) if judge else None
@@ -107,7 +121,7 @@ class MomentAnalyzer:
             stage(0.68, "Writing titles and hashtags")
             self._write_copy(judge, moments, transcript)
         logger.info(f"Found {len(moments)} moments")
-        return moments, transcript
+        return moments
 
     # ------------------------------------------------------------ AI judge
     def _judge(self) -> LLMJudgeDetector | None:
@@ -129,10 +143,53 @@ class MomentAnalyzer:
         self.detector_errors["llm_judge"] = f"Not used, keyword detectors ran instead. {msg}"
         return [d for d in self.all_detectors if d is not judge]
 
+    @staticmethod
+    def _clip_text(m: ViralMoment, transcript: list[dict]) -> str:
+        return " ".join(seg["text"] for seg in transcript if seg["end"] > m.start_time and seg["start"] < m.end_time)
+
+    def _check_clips(self, judge: LLMJudgeDetector, moments: list[ViralMoment],
+                     transcript: list[dict]) -> list[ViralMoment]:
+        """The AI reads each candidate clip's own words and says what the speaker is doing. Intros and
+        moderator handoffs are dropped; scores are untouched. Candidates beyond
+        `clip_check_max` or that couldn't be checked are kept (the check only ever removes)."""
+        pool = moments[: self.config.clip_check_max]
+        try:
+            verdicts = judge.check_clips([(i, self._clip_text(m, transcript)) for i, m in enumerate(pool)])
+        except Exception as e:
+            self._record_error("clip_check", e)
+            return moments
+        kept = []
+        for i, m in enumerate(pool):
+            v = verdicts.get(i)
+            if v is not None:
+                m.ai_kind = v.kind
+            # Only filler is dropped. "question" is kept: the small model also gives that label to
+            # sharp question-and-answer exchanges (e.g. "How do you make money?" "Senator, we run ads.").
+            if m.ai_kind not in DROP_KINDS:
+                kept.append(m)
+        logger.info(f"Clip check: {len(moments)} candidates, judged {len(verdicts)}/{len(pool)}, dropped "
+                    f"{len(pool) - len(kept)} (intro/transition)")
+        return kept + moments[len(pool):]
+
+    def _compare_clips(self, judge: LLMJudgeDetector, moments: list[ViralMoment],
+                       transcript: list[dict]) -> list[ViralMoment]:
+        """Re-order the top candidates: the AI compares them in small groups, and that order is merged
+        with the score order, so a clip either one ranks near the top stays near the top."""
+        pool = moments[: self.config.clip_compare_pool]
+        try:
+            order = judge.compare_clips([self._clip_text(m, transcript) for m in pool])
+        except Exception as e:
+            self._record_error("clip_compare", e)
+            return moments
+        merged = [pool[i] for i in combine_rankings(len(pool), list(range(len(pool))), order)]
+        # Hand the same scores out in the new order, so later sorting (tiers) keeps it
+        for m, score in zip(merged, sorted((m.combined_score for m in pool), reverse=True)):
+            m.combined_score = score
+        logger.info(f"AI comparison re-ordered the top {len(pool)} candidates")
+        return merged + moments[len(pool):]
+
     def _write_copy(self, judge: LLMJudgeDetector, moments: list[ViralMoment], transcript: list[dict]) -> None:
-        clips = [(i, " ".join(seg["text"] for seg in transcript
-                              if seg["end"] > m.start_time and seg["start"] < m.end_time))
-                 for i, m in enumerate(moments)]
+        clips = [(i, self._clip_text(m, transcript)) for i, m in enumerate(moments)]
         try:
             copies = judge.write_copy(clips)
         except Exception as e:
@@ -144,6 +201,9 @@ class MomentAnalyzer:
 
     @staticmethod
     def explain(moment: ViralMoment) -> list[str]:
+        """Only the signals that stand out in this moment (not those 'on' all through the video)."""
+        if moment.signals is not None:
+            return [EXPLANATIONS[d] for d in moment.signals[:4] if d in EXPLANATIONS]
         top = sorted(((d, s) for d, s in moment.method_scores.items() if s > 20.0), key=lambda x: -x[1])[:4]
         return [EXPLANATIONS[d] for d, _ in top if d in EXPLANATIONS]
 
@@ -152,50 +212,75 @@ class MomentAnalyzer:
         logger.error(f"{name} failed: {e}", exc_info=logger.isEnabledFor(logging.DEBUG))
         self.detector_errors[name] = f"{type(e).__name__}: {e}"
 
-    def _run_detectors(self, video: Path, fps: float, total_frames: int, events: Events) -> None:
+    def _frame_source(self, video: Path, info, pool: list) -> tuple[Path, float, int, Path | None]:
+        """(path, fps, frame count, proxy to delete) for the visual detectors: a small analysis copy of
+        a heavy video (over 720p or 30 fps), else the video itself."""
+        if not self.config.analysis_proxy or not any(frame_consumer_spec(d.method, info.fps) for d in pool):
+            return video, info.fps, info.frame_count, None
+        t = time.perf_counter()
+        proxy = analysis_proxy(video, self.config.ffmpeg_path, self.config.output_folder / ".cache",
+                               info.height, info.fps)
+        if proxy is None:
+            return video, info.fps, info.frame_count, None
+        pinfo = probe_video(proxy, self.config.ffprobe_path)
+        logger.info(f"Analysis copy for the visual detectors ({info.height}p {info.fps:.0f} fps -> "
+                    f"{pinfo.height}p {pinfo.fps:.0f} fps) made in {time.perf_counter() - t:.0f}s")
+        return proxy, pinfo.fps, pinfo.frame_count, proxy
+
+    def _run_detectors(self, video: Path, info, events: Events) -> None:
+        """Speech and audio detectors start at once; meanwhile the frames are prepared (an analysis
+        copy for heavy videos) and the visual detectors run, so the copy costs no extra wall time
+        while transcription and the AI judge are busy."""
         pool = [d for d in self.detectors if not isinstance(d, HookDetector)]
         if not pool:
             return
-        provider = FrameProvider(video, fps, total_frames)
-        queues = {}
-        for d in pool:
-            spec = frame_consumer_spec(d.method, fps)
-            if spec:
-                queues[d.method] = provider.register_consumer(d.method.value, *spec,
-                                                              queue_size=self.config.frame_queue_size)
-        frame_dets = [d for d in pool if d.method in queues]
-        other_dets = [d for d in pool if d.method not in queues]
-        # Every frame consumer gets its own thread; otherwise one waiting for a worker
-        # would stall the provider and, with it, every other frame consumer.
-        workers = len(frame_dets) + max(1, min(self.config.max_detector_workers, len(other_dets)))
+        frame_dets = [d for d in pool if frame_consumer_spec(d.method, info.fps)]
+        other_dets = [d for d in pool if d not in frame_dets]
         lock = threading.Lock()
-
-        def run(detector):
-            name, q = detector.method.value, queues.get(detector.method)
-            start = time.perf_counter()
-            try:
-                results = detector.analyze(video, frame_queue=q) if q is not None else detector.analyze(video)
-                with lock:
-                    for r in results:
-                        events[_round_ts(r.timestamp)].append(r)
-                logger.info(f"{name}: {len(results)} events")
-            except Exception as e:
-                self._record_error(name, e)
-            finally:
-                if q is not None:
-                    provider.close_consumer(name)
-                self.detector_times[name] = time.perf_counter() - start
-
-        provider.start()
-        try:
-            with ThreadPoolExecutor(max_workers=workers) as ex:
-                list(ex.map(run, frame_dets + other_dets))
-        finally:
-            provider.stop()
-
+        with ThreadPoolExecutor(max_workers=max(1, min(self.config.max_detector_workers, len(other_dets)))) as ex:
+            pending = [ex.submit(self._run_one, d, video, None, None, events, lock) for d in other_dets]
+            if frame_dets:
+                source, fps, total_frames, proxy = self._frame_source(video, info, frame_dets)
+                try:
+                    self._run_frame_detectors(frame_dets, source, fps, total_frames, video, events, lock)
+                finally:
+                    if proxy is not None:
+                        proxy.unlink(missing_ok=True)
+            for f in pending:
+                f.result()
         if self.config.enable_profiling:
             for name, secs in sorted(self.detector_times.items(), key=lambda x: -x[1]):
                 logger.info(f"  {name}: {secs:.2f}s")
+
+    def _run_one(self, detector, video: Path, q, provider, events: Events, lock: threading.Lock) -> None:
+        name = detector.method.value
+        start = time.perf_counter()
+        try:
+            results = detector.analyze(video, frame_queue=q) if q is not None else detector.analyze(video)
+            with lock:
+                for r in results:
+                    events[_round_ts(r.timestamp)].append(r)
+            logger.info(f"{name}: {len(results)} events")
+        except Exception as e:
+            self._record_error(name, e)
+        finally:
+            if provider is not None:
+                provider.close_consumer(name)
+            self.detector_times[name] = time.perf_counter() - start
+
+    def _run_frame_detectors(self, dets: list, source: Path, fps: float, total_frames: int, video: Path,
+                             events: Events, lock: threading.Lock) -> None:
+        provider = FrameProvider(source, fps, total_frames)
+        queues = {d.method: provider.register_consumer(d.method.value, *frame_consumer_spec(d.method, fps),
+                                                       queue_size=self.config.frame_queue_size) for d in dets}
+        provider.start()
+        try:
+            # Every frame consumer gets its own thread; otherwise one waiting for a worker
+            # would stall the provider and, with it, every other frame consumer.
+            with ThreadPoolExecutor(max_workers=len(dets)) as ex:
+                list(ex.map(lambda d: self._run_one(d, video, queues[d.method], provider, events, lock), dets))
+        finally:
+            provider.stop()
 
     def _transcript(self, video: Path) -> list[dict] | None:
         needs = any(isinstance(d, TranscriptDetector) for d in self.detectors) or self.config.add_captions
@@ -227,7 +312,7 @@ class MomentAnalyzer:
             pass
 
     # -------------------------------------------------------------- ranking
-    def _rank(self, video: Path, moments: list[ViralMoment], events: Events) -> None:
+    def _rank(self, moments: list[ViralMoment], events: Events) -> None:
         """Final adjustments: boost strong multi-detector agreement, penalise a weak opening hook."""
         cfg = self.config
         hook_score = next((r.score for dets in events.values() for r in dets

@@ -23,6 +23,9 @@ configure_logging()
 DEFAULT_IN = Path.home() / "Videos" / "viral_in"
 DEFAULT_OUT = Path.home() / "Videos" / "viral_out"
 CAPTION_MODES = {"Off": (False, True), ".srt file": (True, True), "Burned-in (styled)": (True, False)}
+LANGUAGES = {"auto": "Auto-detect", "en": "English", "es": "Spanish", "ar": "Arabic", "fr": "French",
+             "de": "German", "pt": "Portuguese", "it": "Italian", "tr": "Turkish", "hi": "Hindi", "ur": "Urdu",
+             "ru": "Russian", "zh": "Chinese", "ja": "Japanese", "ko": "Korean"}
 TIER_STYLE = {"A": ("#E1F5EE", "#085041", "#1D9E75"), "B": ("#EEEDFE", "#3C3489", "#7F77DD"),
               "C": ("#F1EFE8", "#444441", "#888780")}   # badge bg, badge text, chart colour
 SIGNAL_NAMES = {
@@ -169,6 +172,9 @@ with st.sidebar:
                              "full: + silence, objects, a larger Whisper model and a denser AI read.")
     profile = st.selectbox("Content type", ["auto", *[p.value for p in ContentProfile]],
                            help="gaming also enables object detection")
+    language = st.selectbox("Spoken language", list(LANGUAGES), format_func=LANGUAGES.get,
+                            help="Auto-detect works for most videos. Pick the language if a video starts with "
+                                 "music or another language, so captions and titles come out right.")
     use_gpu = st.toggle("Use NVIDIA GPU", value=True)
     use_face = st.toggle("Face emotion", value=True, disabled=mode == "fast",
                          help="Slowest detector. Turn off for faster runs when faces don't matter.")
@@ -199,6 +205,7 @@ def build_config() -> DetectionConfig:
         watch_folder=watch_folder, output_folder=output_folder, ffmpeg_path=ffmpeg, ffprobe_path=ffprobe,
         processing_mode=mode, use_gpu=use_gpu, use_face_emotion=use_face,
         use_llm_judge=use_ai, llm_model=ai_model,
+        whisper_language=None if language == "auto" else language,
         content_profile=None if profile == "auto" else ContentProfile(profile),
         max_clip_duration=float(max_clip), max_moments=max_moments,
         add_captions=add_captions, caption_export_srt=srt_only,

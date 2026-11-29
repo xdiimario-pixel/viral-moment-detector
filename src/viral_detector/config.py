@@ -60,7 +60,10 @@ PROFILE_WEIGHTS = {
 }
 
 # Whisper model used per processing mode (when whisper_model_name is not set explicitly)
-WHISPER_MODEL_BY_MODE = {"fast": "tiny", "balanced": "base", "full": "small"}
+# Measured on 12 min of a Senate hearing against the official transcript (GTX 1650): base 14.6% word
+# errors at 0.10x real time, small 8.5% at 0.23x, medium 9.7% at 0.58x. Captions are what viewers read,
+# so balanced uses small.
+WHISPER_MODEL_BY_MODE = {"fast": "base", "balanced": "small", "full": "medium"}
 
 
 class ViralityTier(str, Enum):
@@ -77,6 +80,7 @@ class DetectionConfig:
     ffprobe_path: Path
 
     min_moment_duration: float = 3.0
+    min_clip_sec: float = 15.0          # short moments grow by whole sentences to about this length
 
     # Per-detector event thresholds (0-100)
     audio_energy_threshold: float = 60.0
@@ -96,6 +100,7 @@ class DetectionConfig:
     moment_percentile: float = 80.0     # a bin is "hot" if above this percentile of the video...
     moment_threshold: float = 10.0      # ...and above this absolute floor
     merge_gap_sec: float = 3.0          # hot regions closer than this are merged
+    touch_merge_sec: float = 1.0        # final clips this close (after sentence snapping) become one
     max_moments: int = 20               # keep at most this many moments per video
 
     content_profile: ContentProfile | None = None
@@ -112,9 +117,22 @@ class DetectionConfig:
     tier_a_min_score: float = 50.0
     tier_b_min_score: float = 30.0
     corroboration_min_score: float = 40.0   # a detector counts as agreeing if it reaches this in the moment
+    agreement_max_share: float = 0.5        # ...and reaches it in at most this share of the video's
+                                            # same-length stretches (not 'on' everywhere)
+    clip_check: bool = True                 # AI drops intros, moderator handoffs and lone questions
+    clip_check_max: int = 120               # check at most this many candidates (best first)
+    # Measured on two videos with known viral moments (final runs): Senate hearing "Senator, we run ads"
+    # #1 and the monopoly exchange #6 (2 of 5 in the top 20, chance ~0.4); Linus Torvalds' innovation rant
+    # #11 (it varies between runs: #3 in another). Adds ~5 min per video.
+    clip_compare: bool = True               # AI also compares the top candidates side by side
+    clip_compare_pool: int = 40             # ...this many of them
+    clip_compare_rounds: int = 6            # ...each in this many groups (x2 orders)
+    tier_a_ai_score: float = 80.0           # when the AI judge ran, an A also needs its rating >= this (8/10)
     # Signals trusted to carry a moment on their own: score >= weight x signal. The AI judge reads
     # the words, so a calm but great moment (a quiet hot take) can still rank: 8/10 -> A, 5-7 -> B.
     standalone_signals: dict[str, float] = field(default_factory=lambda: {"llm_judge": 0.7})
+    signal_tiebreak: float = 0.0            # share of the detector score added on top, so clips the AI
+                                            # rated the same are ordered by the other evidence
 
     # ---- AI judge (local LLM via Ollama) ----
     use_llm_judge: bool = True              # falls back to keyword detectors if Ollama isn't running
@@ -148,6 +166,8 @@ class DetectionConfig:
     # Smart boundaries & captions
     smart_boundaries: bool = True
     max_boundary_extend_sec: float = 8.0   # how far a clip may grow to reach a sentence boundary
+    question_lookback_sec: float = 20.0    # a clip opening with an answer may grow this far back for its question
+    sentence_snap_sec: float = 12.0        # a clip ending mid-sentence may grow this far to finish it
     boundary_pad_sec: float = 0.25
     max_gap_for_same_sentence: float = 1.5
     max_clip_duration: float = 60.0
@@ -157,6 +177,8 @@ class DetectionConfig:
     vertical_export: bool = False
     vertical_aspect: str = "9:16"          # 9:16 (Shorts/Reels/TikTok), 4:5 or 1:1
     vertical_tracking: bool = True         # follow the speaker's face instead of a centre crop
+    vertical_fit_wide_shots: bool = True   # two-person wide shots show the whole frame over a blurred
+                                           # fill instead of a crop that may hold the wrong person
 
     # Resource control
     max_detector_workers: int = 4
@@ -166,7 +188,7 @@ class DetectionConfig:
 
     # Whisper (faster-whisper)
     whisper_model_name: str | None = None   # None = pick from processing_mode
-    whisper_language: str | None = "en"     # None = auto-detect
+    whisper_language: str | None = None     # None = auto-detect; or a code like "en", "es", "ar"
 
     # Motion scaling
     use_fixed_motion_scaling: bool = False
@@ -178,6 +200,8 @@ class DetectionConfig:
     fusion_high_threshold: float = 70.0
 
     audio_cache_max: int = 3
+    analysis_proxy: bool = True             # heavy videos (over 720p / 30 fps) get a small copy for
+                                            # the visual detectors; clips are cut from the original
 
     # Detector weights (keys are DetectionMethod values)
     detector_weights: dict[str, float] = field(default_factory=lambda: {

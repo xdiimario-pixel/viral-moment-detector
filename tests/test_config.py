@@ -27,8 +27,9 @@ def test_explicit_methods_are_kept(make_config):
 
 
 def test_whisper_model_follows_mode_unless_set(make_config):
-    assert make_config(processing_mode="fast").whisper_model_name == "tiny"
-    assert make_config(processing_mode="full").whisper_model_name == "small"
+    assert make_config(processing_mode="fast").whisper_model_name == "base"
+    assert make_config(processing_mode="balanced").whisper_model_name == "small"
+    assert make_config(processing_mode="full").whisper_model_name == "medium"
     assert make_config(whisper_model_name="medium").whisper_model_name == "medium"
 
 

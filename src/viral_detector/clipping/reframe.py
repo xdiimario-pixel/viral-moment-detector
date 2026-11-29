@@ -31,6 +31,66 @@ def crop_size(src_w: int, src_h: int, aspect: str) -> tuple[int, int]:
 Box = tuple[float, float, float, float]   # x1, y1, x2, y2
 
 
+def is_two_shot(persons: list[Box], crop_w: float, frame_h: float | None = None,
+                min_height: float = 0.33) -> bool:
+    """A shot better shown whole than cropped:
+    - two (or more) people of similar size, too far apart for one vertical crop to hold both: without
+      knowing who is speaking, any crop shows the wrong person about half the time (or half of each);
+    - or (with `frame_h`) people are in view but all small, under `min_height` of the frame height
+      (video-call thumbnails, a distant stage): a vertical slice around them is a poor shot anyway."""
+    if persons and frame_h and max(y2 - y1 for _, y1, _, y2 in persons) < min_height * frame_h:
+        return True
+    if len(persons) < 2:
+        return False
+    sized = sorted(((x2 - x1) * (y2 - y1), (x1 + x2) / 2) for x1, y1, x2, y2 in persons)
+    largest = sized[-1][0]
+    centres = [x for area, x in sized if area >= 0.5 * largest]
+    return len(centres) >= 2 and max(centres) - min(centres) > 0.8 * crop_w
+
+
+def _fit_chain(src: str, out_w: int, out_h: int, out: str) -> str:
+    return (f"[{src}]split=2[{out}bg0][{out}fg0];"
+            f"[{out}bg0]scale={out_w}:{out_h}:force_original_aspect_ratio=increase,crop={out_w}:{out_h},"
+            f"boxblur=20:2,eq=brightness=-0.08[{out}bg];"
+            f"[{out}fg0]scale={out_w}:-2[{out}fg];"
+            f"[{out}bg][{out}fg]overlay=(W-w)/2:(H-h)/2,setsar=1[{out}]")
+
+
+def fit_filter(out_w: int, out_h: int) -> str:
+    """FFmpeg filtergraph: the whole frame scaled to the output width, centred over a blurred,
+    zoomed copy of itself (the usual layout for wide shots in a vertical video). Output [v]."""
+    return _fit_chain("0:v", out_w, out_h, "v")
+
+
+def fit_segments(samples: list[tuple[float, bool]], min_len: float = 1.5) -> list[tuple[float, float]]:
+    """(start, end) stretches that are two-shots, from (time, is_two_shot) samples. Isolated one- or
+    two-sample flips are smoothed away and stretches shorter than `min_len` seconds are dropped."""
+    if not samples:
+        return []
+    flags = _median_filter(np.array([1.0 if f else 0.0 for _, f in samples])) > 0.5
+    times = [t for t, _ in samples]
+    step = times[1] - times[0] if len(times) > 1 else 0.5
+    out, start = [], None
+    for i, on in enumerate(flags):
+        if on and start is None:
+            start = times[i]
+        if start is not None and (not on or i == len(flags) - 1):
+            end = times[i] + (step if on else 0.0)
+            if end - start >= min_len:
+                out.append((start, end))
+            start = None
+    return out
+
+
+def mixed_filter(out_w: int, out_h: int, x_expr: str, y: int, segments: list[tuple[float, float]]) -> str:
+    """Speaker-tracking crop, switching to the whole-frame layout during the given two-shot stretches."""
+    enable = "+".join(f"between(t,{s:.2f},{e:.2f})" for s, e in segments)
+    return (f"[0:v]split=2[cropsrc][fitsrc];"
+            f"[cropsrc]crop=w={out_w}:h={out_h}:x='{x_expr}':y={y},setsar=1[crop];"
+            + _fit_chain("fitsrc", out_w, out_h, "fit") + ";"
+            f"[crop][fit]overlay=0:0:enable='{enable}'[v]")
+
+
 def choose_subject(persons: list[Box], faces: list[Box], prev_x: float | None, frame_w: float) -> float | None:
     """x position to keep centred in the vertical crop, for one frame.
 

@@ -111,7 +111,11 @@ def regroup_words(words: list[tuple[float, float, str]], max_words: int = 18, so
         word = word.strip()
         if not word:
             continue
-        if cur and start - cur[-1][1] > max_pause:
+        # Whisper splits hyphenated words ("over", "-regulate"): join them, or captions read "over -regulate"
+        if word.startswith("-") and len(word) > 1 and cur and start - cur[-1][1] <= max_pause:
+            s0, _, prev = cur.pop()
+            start, word = s0, prev + word
+        elif cur and start - cur[-1][1] > max_pause:
             flush()
         cur.append((float(start), float(end), word))
         if (word.endswith(SENTENCE_END) or len(cur) >= max_words
@@ -126,9 +130,11 @@ class Transcriber:
         self.config = config
 
     def _run(self, model, audio: np.ndarray, duration: float) -> list[Segment]:
-        segments_gen, _ = model.transcribe(
+        segments_gen, info = model.transcribe(
             audio, language=self.config.whisper_language, vad_filter=True, word_timestamps=True,
             vad_parameters=dict(min_speech_duration_ms=250), condition_on_previous_text=False)
+        if self.config.whisper_language is None:
+            logger.info(f"Spoken language detected: {info.language} ({info.language_probability:.0%} sure)")
         words: list[tuple[float, float, str]] = []
         next_log = 0.25
         for seg in segments_gen:   # transcription happens lazily while iterating

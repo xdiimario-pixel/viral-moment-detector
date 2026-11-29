@@ -86,6 +86,36 @@ def iter_video_frames(video_path: Path, method: DetectionMethod) -> Iterator:
         cap.release()
 
 
+def analysis_proxy(video: Path, ffmpeg: Path, out_dir: Path, height: int, fps: float,
+                   max_height: int = 720, max_fps: float = 30.0) -> Path | None:
+    """A small H.264 copy of a heavy video (taller than `max_height` or faster than `max_fps`) for the
+    visual detectors, or None if the video is already light. Decoding a 1080p60 AV1 file in OpenCV
+    ran at ~3x real time; FFmpeg makes this copy several times faster, and every later frame read is
+    cheap. Clips are still cut from the original."""
+    if height <= max_height and fps <= max_fps + 1:
+        return None
+    import subprocess
+    out_dir.mkdir(parents=True, exist_ok=True)
+    proxy = out_dir / f"{video.stem}.analysis.mp4"
+    filters = []
+    if fps > max_fps + 1:
+        filters.append(f"fps={max_fps:g}")
+    if height > max_height:
+        filters.append(f"scale=-2:{max_height}")
+    cmd = [str(ffmpeg), "-nostdin", "-y", "-loglevel", "error", "-i", str(video), "-an", "-vf", ",".join(filters),
+           "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26", "-g", "30", str(proxy)]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=7200)
+    except Exception as e:
+        logger.warning(f"Could not make an analysis copy ({e}); reading the original")
+        return None
+    if r.returncode != 0 or not proxy.exists():
+        logger.warning(f"Could not make an analysis copy: {r.stderr.strip()[-200:]}")
+        proxy.unlink(missing_ok=True)
+        return None
+    return proxy
+
+
 class FrameProvider:
     def __init__(self, video_path: Path, fps: float, total_frames: int):
         self.video_path = video_path
@@ -153,13 +183,19 @@ class FrameProvider:
                 logger.error(f"FrameProvider could not open {self.video_path}")
                 return
             while not self._stop.is_set():
-                ret, frame = cap.read()
+                wanted = [c for c in self.consumers
+                          if frame_idx % c["sample_rate"] == 0 and not self._is_closed(c["name"])]
+                # grab() advances without converting the frame; only frames a consumer samples are retrieved
+                if not cap.grab():
+                    break
+                if not wanted:
+                    frame_idx += 1
+                    continue
+                ret, frame = cap.retrieve()
                 if not ret:
                     break
                 timestamp = frame_idx / self.fps
-                for c in self.consumers:
-                    if frame_idx % c["sample_rate"] != 0 or self._is_closed(c["name"]):
-                        continue
+                for c in wanted:
                     try:
                         item = c["preprocess_fn"](frame, frame_idx, timestamp)
                     except Exception as e:

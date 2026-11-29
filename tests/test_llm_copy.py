@@ -30,11 +30,11 @@ class CopyClient:
         return {"clips": [{"id": i, "title": f"Title {i}", "hashtags": ["#Tag"]} for i in ids]}
 
 
-def test_write_copy_batches_and_caches(tmp_path):
+def test_write_copy_one_clip_per_request_and_caches(tmp_path):
     clips = [(i, f"clip text number {i}") for i in range(6)] + [(9, "   ")]
     client = CopyClient()
     out = TranscriptJudge(client, "m", JudgeCache(tmp_path / "c.json"), batch_size=4).write_copy(clips)
-    assert sorted(out) == [0, 1, 2, 3, 4, 5] and client.calls == 2       # empty text skipped
+    assert sorted(out) == [0, 1, 2, 3, 4, 5] and client.calls == 6       # no batching; empty text skipped
     assert out[3].title == "Title 3" and out[3].hashtags == ["#tag"]
 
     again = CopyClient()

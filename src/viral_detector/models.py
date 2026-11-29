@@ -34,6 +34,8 @@ class ViralMoment:
     peak_time: float = 0.0
     peak_score: float = 0.0
     explanations: list[str] = field(default_factory=list)
+    signals: list[str] | None = None   # detectors that stand out in this moment (None: older reports)
+    ai_kind: str | None = None     # AI clip check: point / intro / transition / question
     manual: bool = False           # made by hand in the Studio rather than found by the AI
     ai_reason: str | None = None   # the AI judge's one-line verdict, if it ran
     ai_title: str | None = None    # AI-written post title

@@ -25,7 +25,7 @@ from viral_detector.studio.transcript_tools import (
 from viral_detector.studio.workflow import apply_render, clip_text, new_manual_moment, regenerate_copy, spec_for
 
 CAPTION_LABELS = {"styled": "Bold pop", "clean": "Clean", "off": "Off"}
-FRAMING_LABELS = {"track": "Follow speaker", "center": "Center", "manual": "Manual"}
+FRAMING_LABELS = {"track": "Follow speaker", "center": "Center", "manual": "Manual", "fit": "Whole frame"}
 EDIT_MODES = ["Set start", "Set end", "Remove words"]
 CONTEXT_SEC = 20.0
 
@@ -46,6 +46,10 @@ def crop_preview(video: str, t: float, aspect: str, mode: str, x: float):
     if not ok:
         return None
     h, w = frame.shape[:2]
+    if mode == "fit":   # whole frame, shown over a blurred fill in the vertical video
+        cv2.putText(frame, "whole frame over a blurred fill", (20, 50), cv2.FONT_HERSHEY_SIMPLEX, h / 900,
+                    (255, 255, 255), 2)
+        return cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
     cw, ch = crop_size(w, h, aspect)
     left = (w - cw) * (x if mode == "manual" else 0.5)
     shade = frame.copy()

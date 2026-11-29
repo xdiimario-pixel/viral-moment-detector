@@ -4,6 +4,7 @@ from pathlib import Path
 from ..config import DetectionConfig, DetectionMethod
 from ..llm.judge import (
     ClipCopy,
+    ClipVerdict,
     JudgeCache,
     Judgement,
     TranscriptJudge,
@@ -57,3 +58,17 @@ class LLMJudgeDetector(TranscriptDetector):
         judge = TranscriptJudge(self.client, cfg.llm_model, JudgeCache(cfg.output_folder / CACHE_FILE),
                                 cfg.llm_batch_size)
         return judge.write_copy(clips)
+
+    def check_clips(self, clips: list[tuple[int, str]]) -> dict[int, ClipVerdict]:
+        """AI clip check for candidate moments: a ClipVerdict per (id, transcript text)."""
+        cfg = self.config
+        judge = TranscriptJudge(self.client, cfg.llm_model, JudgeCache(cfg.output_folder / CACHE_FILE),
+                                cfg.llm_batch_size)
+        return judge.check_clips(clips, lambda d, t: self.logger.info(f"AI clip check: {d}/{t} clips"))
+
+    def compare_clips(self, texts: list[str]) -> list[int]:
+        """AI side-by-side comparison of candidate clips: indices best-first."""
+        cfg = self.config
+        judge = TranscriptJudge(self.client, cfg.llm_model, JudgeCache(None), cfg.llm_batch_size)
+        return judge.compare_clips(texts, cfg.clip_compare_rounds,
+                                   progress=lambda d, t: self.logger.info(f"AI comparison: {d}/{t} groups"))

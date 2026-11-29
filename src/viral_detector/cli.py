@@ -61,6 +61,8 @@ def _add_common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--no-face", action="store_true", help="Skip face emotion (the slowest detector)")
     p.add_argument("--no-ai", action="store_true", help="Skip the AI judge; use keyword speech detectors")
     p.add_argument("--ai-model", default="qwen2.5:3b", help="Ollama model for the AI judge")
+    p.add_argument("--language", default="auto",
+                   help="Spoken language as a code (en, es, ar, ...) or 'auto' to detect it (default)")
     p.add_argument("--no-cut", action="store_true", help="Only analyze; don't write clips")
     p.add_argument("--config", type=Path, help="JSON file with extra DetectionConfig fields")
     p.add_argument("--profiling", action="store_true", help="Log per-detector timings")
@@ -98,6 +100,7 @@ def build_config(args: argparse.Namespace, watch_folder: Path) -> DetectionConfi
         vertical_export=bool(args.vertical), vertical_aspect=args.vertical or "9:16",
         vertical_tracking=not args.no_tracking, use_face_emotion=not args.no_face,
         use_llm_judge=not args.no_ai, llm_model=args.ai_model,
+        whisper_language=None if args.language.lower() == "auto" else args.language.lower(),
         enable_profiling=args.profiling,
         **extra,
     )

@@ -67,3 +67,9 @@ def test_cli_ai_options(tmp_path):
     assert cfg.llm_model == "llama3.2:3b" and DetectionMethod.LLM_JUDGE in cfg.enabled_methods
     cfg = build_config(parse(["batch", "-i", str(tmp_path), "--no-ai"]), tmp_path)
     assert DetectionMethod.LLM_JUDGE not in cfg.enabled_methods
+
+
+def test_language_flag_defaults_to_auto_detect(tmp_path):
+    parse = build_parser().parse_args
+    assert build_config(parse(["batch", "-i", str(tmp_path)]), tmp_path).whisper_language is None
+    assert build_config(parse(["batch", "-i", str(tmp_path), "--language", "ES"]), tmp_path).whisper_language == "es"
