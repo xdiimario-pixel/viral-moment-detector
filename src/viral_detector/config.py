@@ -189,6 +189,8 @@ class DetectionConfig:
     min_clip_duration: float = 10.0        # short moments are padded to this length when cut
     add_captions: bool = False
     caption_export_srt: bool = False   # True = .srt only; False = .srt + styled captions burned into the clips
+    burn_title: bool = False           # put the AI title in a box at the top of each clip (check it first!)
+    credit_line: str = ""              # small credit at the bottom of every clip, e.g. for CC-licensed sources
     vertical_export: bool = False
     vertical_aspect: str = "9:16"          # 9:16 (Shorts/Reels/TikTok), 4:5 or 1:1
     vertical_tracking: bool = True         # follow the speaker's face instead of a centre crop

@@ -86,3 +86,19 @@ def test_caption_style_options():
     clean = generate_styled_ass(WORD_SEGMENTS, 10.0, 20.0, 1920, 1080, mode="clean")
     dialogues = [line for line in clean.splitlines() if line.startswith("Dialogue:")]
     assert len(dialogues) == 2 and r"\c" not in clean        # one line per phrase, no highlight
+
+
+def test_headline_and_credit_overlays():
+    from viral_detector.clipping.captions import generate_styled_ass
+    segs = [{"start": 10.0, "end": 12.0, "text": "We run ads.",
+             "words": [[10.0, 10.5, "We"], [10.5, 11.0, "run"], [11.0, 12.0, "ads."]]}]
+    ass = generate_styled_ass(segs, 10.0, 22.0, 1080, 1920, headline="'We run ads' {bold}", credit="Source: X, CC BY")
+    assert "Style: Headline,Arial,81," in ass and ",3," in ass.split("Style: Headline")[1].split("\n")[0]
+    assert "Dialogue: 1,0:00:00.00,0:00:12.00,Headline,,0,0,0,,'We run ads' bold" in ass   # whole clip, braces removed
+    assert "Dialogue: 1,0:00:00.00,0:00:12.00,Credit,,0,0,0,,Source: X, CC BY" in ass
+    assert r"{\c" in ass                                    # captions still there
+    # captions off: only the overlays are drawn
+    off = generate_styled_ass(segs, 10.0, 22.0, 1080, 1920, mode="off", headline="Title")
+    assert "Headline,,0,0,0,,Title" in off and "Pop,," not in off.split("[Events]")[1]
+    # no overlay text: no overlay lines
+    assert "Headline,," not in generate_styled_ass(segs, 10.0, 22.0, 1080, 1920)

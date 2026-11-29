@@ -85,3 +85,11 @@ def test_fixes_and_retiming_after_cuts():
     assert out[0]["text"] == "Here's the thing." and out[0]["start"] == 0.0
     assert out[1]["text"] == "it works."                    # "Um like" was cut
     assert out[1]["words"][0][0] == pytest.approx(13.2 - 10.0 - 0.6)
+
+
+def test_headline_and_credit_round_trip_and_old_specs_still_load():
+    from viral_detector.studio.spec import ClipSpec
+    s = ClipSpec(start=1.0, end=20.0, headline="Hook", credit="Source: X")
+    assert ClipSpec.from_dict(s.to_dict()).headline == "Hook"
+    old = {"start": 1.0, "end": 20.0, "title": "t"}           # saved before these fields existed
+    assert ClipSpec.from_dict(old).headline == "" and ClipSpec.from_dict(old).credit == ""

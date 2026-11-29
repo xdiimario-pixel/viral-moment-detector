@@ -69,12 +69,16 @@ class StudioRenderer:
         if r.returncode != 0 or not out.exists():
             raise RuntimeError(f"Cutting failed: {r.stderr.strip()[-300:]}")
 
+    @staticmethod
+    def _needs_burn(spec: ClipSpec, segments: list[dict]) -> bool:
+        return bool((segments and spec.captions.mode != "off") or spec.headline.strip() or spec.credit.strip())
+
     def _burn(self, target: Path, spec: ClipSpec, segments: list[dict]) -> None:
         info = probe_video(target, self.config.ffprobe_path)
         c = spec.captions
         ass = generate_styled_ass(segments, 0.0, spec.duration, info.width, info.height, uppercase=c.uppercase,
                                   size=c.size, position=c.position, words_per_line=c.words_per_line,
-                                  highlight=c.highlight, mode=c.mode)
+                                  highlight=c.highlight, mode=c.mode, headline=spec.headline, credit=spec.credit)
         if not self.cutter.burn_captions(target, ass):
             raise RuntimeError(f"Caption burn failed for {target.name}")
 
@@ -97,7 +101,7 @@ class StudioRenderer:
                                                      preset="ultrafast", crf=30)
                 if vertical is None:
                     shutil.copyfile(tmp, out)
-                if segments and spec.captions.mode != "off":
+                if self._needs_burn(spec, segments):
                     self._burn(out, spec, segments)
                 result["preview"] = out
                 return result
@@ -115,9 +119,9 @@ class StudioRenderer:
                 srt = wide_out.with_suffix(".srt")
                 srt.write_text(generate_srt(segments, 0.0, spec.duration), encoding="utf-8")
                 result["srt"] = srt
-                if spec.captions.mode != "off":
-                    for target in filter(None, [result["wide"], result["vertical"]]):
-                        self._burn(target, spec, segments)
+            if self._needs_burn(spec, segments):
+                for target in filter(None, [result["wide"], result["vertical"]]):
+                    self._burn(target, spec, segments)
             wide_out.with_name(wide_out.stem + ".preview.mp4").unlink(missing_ok=True)
             return result
         finally:

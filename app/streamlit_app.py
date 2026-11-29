@@ -196,6 +196,12 @@ with st.sidebar:
     vertical = st.toggle("Vertical clips (TikTok / Reels / Shorts)", value=True)
     aspect = st.segmented_control("Format", ["9:16", "4:5", "1:1"], default="9:16", disabled=not vertical) or "9:16"
     tracking = st.toggle("Follow the speaker", value=True, disabled=not vertical)
+    burn_title = st.toggle("AI title on the video", value=False,
+                           help="Puts the AI title in a box at the top of each clip. AI titles can be wrong, "
+                                "so check them; you can set your own per clip in the Studio.")
+    credit_line = st.text_input("Credit line (optional)", placeholder="Source: Channel, CC BY 4.0",
+                                help="Small text at the bottom of every clip, e.g. the credit "
+                                     "Creative Commons videos require.")
 
     ffmpeg, ffprobe = find_tool("ffmpeg"), find_tool("ffprobe")
     if not (ffmpeg.exists() or shutil.which(str(ffmpeg))):
@@ -213,6 +219,7 @@ def build_config() -> DetectionConfig:
         max_clip_duration=float(max_clip), max_moments=max_moments, auto_clip_count=auto_count,
         add_captions=add_captions, caption_export_srt=srt_only,
         vertical_export=vertical, vertical_aspect=aspect, vertical_tracking=tracking,
+        burn_title=burn_title, credit_line=credit_line.strip(),
     )
 
 

@@ -145,6 +145,7 @@ A dark-themed dashboard, built to review clips fast:
   - **Captions:** bold pop, clean or off; size, position, upper case, words per line and highlight colour; fix misheard words in a table.
   - **Framing:** 9:16, 4:5 or 1:1; follow the speaker, centre, or a manual position with a live crop preview.
   - **Title and hashtags:** edit them, or **✨ New** asks the AI for another pair.
+  - **On the video:** a hook title in a box at the top of the clip, and a small credit line at the bottom (Creative Commons videos require one). Both are burned in at the clip's full resolution and work with captions on or off.
   - **👁 Preview** renders a quick 480p vertical draft in a few seconds; **✅ Render** writes the wide, vertical and caption files and updates the report. Every render is saved to `<clip>.spec.json`, so **↩ Undo** goes back a version and **⟲ Reset to AI** restores the AI's cut.
 - **Past results:** every analysis in the output folder can be reopened, filtered (to review / kept / not rejected) and downloaded as a ZIP.
 
@@ -162,6 +163,7 @@ viral-detector add-hook "here's the crazy part"                     # custom hoo
 viral-detector analyze talk.mp4 --vertical 4:5 --no-tracking       # 4:5 centre crop instead of 9:16 tracking
 viral-detector analyze charla.mp4 --language es                    # set the spoken language (default: auto-detect)
 viral-detector analyze talk.mp4 --max-moments 10 --fixed-count      # exactly 10 clips, whatever the length
+viral-detector analyze talk.mp4 --title-on-video --credit "Source: Channel, CC BY 4.0"  # AI title + credit on every clip
 viral-detector analyze talk.mp4 --methods audio shocking --no-cut   # pick detectors, analyze only
 ```
 
@@ -239,7 +241,7 @@ clips/
 
 ```bash
 pip install -e .[dev]
-pytest                 # 137 unit tests: scoring and tiers, clip check and comparison, sentence snapping, wide-shot layout, AI judge and titles (fake Ollama), captions, reframing, Studio specs and cuts, jobs and stages, review/ZIP, reports, config, CLI
+pytest                 # 140 unit tests: scoring and tiers, clip check and comparison, sentence snapping, wide-shot layout, AI judge and titles (fake Ollama), captions, reframing, Studio specs and cuts, jobs and stages, review/ZIP, reports, config, CLI
 ruff check src tests app
 ```
 

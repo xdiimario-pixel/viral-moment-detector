@@ -247,12 +247,16 @@ class VideoCutter:
         srt = clip.with_suffix(".srt")
         srt.write_text(generate_srt(segments, start, end), encoding="utf-8")
         m.srt_path = str(srt)
-        if self.config.caption_export_srt:
+        headline = m.ai_title if self.config.burn_title else None
+        credit = self.config.credit_line or None
+        if self.config.caption_export_srt and not (headline or credit):
             return
+        mode = "off" if self.config.caption_export_srt else "styled"   # .srt only: burn just the overlays
         for target in filter(None, [clip, Path(m.vertical_path) if m.vertical_path else None]):
             info = probe_video(target, self.config.ffprobe_path)
             if info.width and info.height:
-                self.burn_captions(target, generate_styled_ass(segments, start, end, info.width, info.height))
+                self.burn_captions(target, generate_styled_ass(segments, start, end, info.width, info.height,
+                                                               mode=mode, headline=headline, credit=credit))
 
     def burn_captions(self, clip: Path, ass_content: str) -> bool:
         """ffmpeg runs inside the clip folder with plain file names, which avoids the

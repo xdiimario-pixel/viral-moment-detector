@@ -73,3 +73,11 @@ def test_language_flag_defaults_to_auto_detect(tmp_path):
     parse = build_parser().parse_args
     assert build_config(parse(["batch", "-i", str(tmp_path)]), tmp_path).whisper_language is None
     assert build_config(parse(["batch", "-i", str(tmp_path), "--language", "ES"]), tmp_path).whisper_language == "es"
+
+
+def test_title_and_credit_flags(tmp_path):
+    parse = build_parser().parse_args
+    cfg = build_config(parse(["batch", "-i", str(tmp_path)]), tmp_path)
+    assert not cfg.burn_title and cfg.credit_line == ""
+    cfg = build_config(parse(["batch", "-i", str(tmp_path), "--title-on-video", "--credit", "Source: X"]), tmp_path)
+    assert cfg.burn_title and cfg.credit_line == "Source: X"

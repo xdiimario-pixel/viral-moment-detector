@@ -93,13 +93,39 @@ def hex_to_ass(colour: str) -> str:
 ALIGN = {"bottom": 2, "middle": 5, "top": 8}
 
 
+def overlay_styles(width: int, height: int) -> str:
+    """ASS styles for the on-video title (a box at the top) and a small credit line at the bottom."""
+    vertical = height > width
+    head = round(height * (0.042 if vertical else 0.06))
+    credit = max(12, round(height * (0.016 if vertical else 0.026)))
+    side = round(width * 0.055)
+    return (f"Style: Headline,Arial,{head},&H00FFFFFF,&H00FFFFFF,&H00000000,&HB4000000,-1,0,0,0,100,100,0,0,3,"
+            f"{max(4, round(head * 0.25))},0,8,{side},{side},{round(height * (0.073 if vertical else 0.05))},1\n"
+            f"Style: Credit,Arial,{credit},&H00D8D8D8,&H00D8D8D8,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,"
+            f"{max(1, credit // 15)},0,2,{side},{side},{round(height * 0.036)},1\n")
+
+
+def overlay_events(duration: float, headline: str | None, credit: str | None) -> list[str]:
+    """Dialogue lines that keep the title and credit on screen for the whole clip."""
+    out = []
+    end = ass_time(max(0.0, duration))
+    if headline and headline.strip():
+        out.append(f"Dialogue: 1,{ass_time(0.0)},{end},Headline,,0,0,0,,{_ass_text(headline.strip())}")
+    if credit and credit.strip():
+        out.append(f"Dialogue: 1,{ass_time(0.0)},{end},Credit,,0,0,0,,{_ass_text(credit.strip())}")
+    return out
+
+
 def generate_styled_ass(segments: list[dict], start: float, end: float, width: int, height: int,
                         uppercase: bool = True, size: float = 1.0, position: str = "bottom",
-                        words_per_line: int = 4, highlight: str | None = None, mode: str = "styled") -> str:
+                        words_per_line: int = 4, highlight: str | None = None, mode: str = "styled",
+                        headline: str | None = None, credit: str | None = None) -> str:
     """Short-form captions sized from the real video dimensions (works for wide and 9:16 clips).
 
     mode "styled": bold, a few words at a time, the spoken word highlighted.
     mode "clean":  calmer white captions, a short phrase at a time, no highlight.
+    mode "off":    no captions (useful with only a headline and/or credit line).
+    headline: a title shown in a box at the top for the whole clip; credit: a small line at the bottom.
     """
     vertical = height > width
     font = round(height * (0.052 if vertical else 0.07) * max(0.4, min(2.0, size)))
@@ -116,12 +142,14 @@ def generate_styled_ass(segments: list[dict], start: float, end: float, width: i
         "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, "
         "MarginL, MarginR, MarginV, Encoding\n"
         f"Style: Pop,Arial,{font},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,{bold},0,0,0,100,100,0,0,1,"
-        f"{outline},{max(1, outline // 2)},{ALIGN.get(position, 2)},{margin_h},{margin_h},{margin_v},1\n\n"
+        f"{outline},{max(1, outline // 2)},{ALIGN.get(position, 2)},{margin_h},{margin_h},{margin_v},1\n"
+        + overlay_styles(width, height) + "\n"
         "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
     per_line = max(1, words_per_line if mode == "styled" else max(words_per_line, 7))
-    lines = []
-    for chunk in chunk_words(clip_words(segments, start, end), max_words=per_line):
+    lines = overlay_events(end - start, headline, credit)
+    words = clip_words(segments, start, end) if mode != "off" else []
+    for chunk in chunk_words(words, max_words=per_line):
         texts = [_ass_text(w[2].upper() if uppercase else w[2]) for w in chunk]
         if mode != "styled":
             lines.append(f"Dialogue: 0,{ass_time(chunk[0][0])},{ass_time(chunk[-1][1])},Pop,,0,0,0,,{' '.join(texts)}")

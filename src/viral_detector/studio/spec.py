@@ -37,6 +37,8 @@ class ClipSpec:
     framing: Framing = field(default_factory=Framing)
     title: str = ""
     hashtags: list[str] = field(default_factory=list)
+    headline: str = ""          # title burned into the top of the video (empty = none)
+    credit: str = ""            # small credit line at the bottom, e.g. for CC-licensed sources
 
     # ------------------------------------------------------------- timing
     def normalized_removed(self) -> list[tuple[float, float]]:

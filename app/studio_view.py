@@ -73,6 +73,7 @@ def _load_into_widgets(p: str, spec: ClipSpec) -> None:
     ss[f"{p}cap_upper"], ss[f"{p}cap_wpl"], ss[f"{p}cap_color"] = c.uppercase, int(c.words_per_line), c.highlight
     ss[f"{p}aspect"], ss[f"{p}fmode"], ss[f"{p}fx"] = f.aspect, f.mode, float(f.x)
     ss[f"{p}title"], ss[f"{p}tags"] = spec.title, " ".join(spec.hashtags)
+    ss[f"{p}headline"], ss[f"{p}credit"] = spec.headline, spec.credit
     for k in [k for k in ss if k.startswith(f"{p}pick_") or k == f"{p}fixes"]:
         del ss[k]
 
@@ -87,6 +88,7 @@ def _spec_from_widgets(p: str, fixes: dict[str, str]) -> ClipSpec:
     spec.framing.aspect, spec.framing.mode, spec.framing.x = ss[f"{p}aspect"], ss[f"{p}fmode"], float(ss[f"{p}fx"])
     spec.title = ss[f"{p}title"].strip()
     spec.hashtags = [t if t.startswith("#") else f"#{t}" for t in ss[f"{p}tags"].split() if t.strip("#")]
+    spec.headline, spec.credit = ss.get(f"{p}headline", "").strip(), ss.get(f"{p}credit", "").strip()
     spec.caption_fixes = fixes
     return spec
 
@@ -172,6 +174,13 @@ def render_studio(result, report_path: Path, build_config: Callable[[], Detectio
         spec_now = st.session_state[f"{p}spec"]
         idxs = [w.index for w in window]
         by_index = {w.index: w for w in window}
+        # Streamlit's pills tell options apart by their label, so a repeated word ("It" ... "It") could
+        # come back as the wrong occurrence (the clip start jumped to a later "It"). Invisible zero-width
+        # spaces make every label unique while they look the same.
+        labels, seen = {}, {}
+        for w in window:
+            labels[w.index] = w.text + "​" * seen.get(w.text, 0)
+            seen[w.text] = seen.get(w.text, 0) + 1
 
         def nearest(t: float) -> int | None:
             return min(idxs, key=lambda i: abs(by_index[i].start - t)) if idxs else None
@@ -187,20 +196,23 @@ def render_studio(result, report_path: Path, build_config: Callable[[], Detectio
                 outside = [r for r in spec.removed if r[1] < vis_lo or r[0] > vis_hi]
                 spec.removed = outside + removed_from_words(window, sel)
             st.pills("Words to remove", idxs, selection_mode="multi", key=key, on_change=on_remove,
-                     format_func=lambda i: by_index[i].text, label_visibility="collapsed")
+                     format_func=labels.get, label_visibility="collapsed")
         else:
+            # One picker for start and end; a selection is applied when it differs from the last one applied.
             which = "start" if mode == "Set start" else "end"
-            key = f"{p}pick_{which}"
-            if key not in st.session_state:
+            key, mode_key, applied_key = f"{p}pick_bound", f"{p}pick_bound_mode", f"{p}pick_bound_applied"
+            if st.session_state.get(mode_key) != which or key not in st.session_state:
                 st.session_state[key] = nearest(st.session_state[f"{p}{which}"])
-
-            def on_pick(which=which, key=key):
-                i = st.session_state[key]
-                if i is not None:
-                    w = by_index[i]
-                    st.session_state[f"{p}{which}"] = round(w.start - 0.05 if which == "start" else w.end + 0.05, 2)
-            st.pills(f"Clip {which}", idxs, selection_mode="single", key=key, on_change=on_pick,
-                     format_func=lambda i: by_index[i].text, label_visibility="collapsed")
+                st.session_state[mode_key] = which
+                st.session_state[applied_key] = st.session_state[key]
+            st.pills(f"Clip {which}", idxs, selection_mode="single", key=key,
+                     format_func=labels.get, label_visibility="collapsed")
+            picked = st.session_state.get(key)
+            if picked is not None and picked != st.session_state.get(applied_key):
+                w = by_index[picked]
+                # start/end inputs are drawn further down, so they may still be set in this run
+                st.session_state[f"{p}{which}"] = round(w.start - 0.05 if which == "start" else w.end + 0.05, 2)
+                st.session_state[applied_key] = picked
 
         preview_spec = st.session_state[f"{p}spec"].copy()
         preview_spec.start, preview_spec.end = st.session_state[f"{p}start"], st.session_state[f"{p}end"]
@@ -271,6 +283,20 @@ def render_studio(result, report_path: Path, build_config: Callable[[], Detectio
         if st.session_state.pop(f"{p}ai_failed", False):
             st.warning("The AI didn't answer. Is Ollama running?")
         st.text_input("Hashtags", key=f"{p}tags", placeholder="#productivity #mindset")
+
+        st.markdown("**📝 On the video**")
+        h1, h2 = st.columns([5, 1], vertical_alignment="bottom")
+        h1.text_input("Title on the video", key=f"{p}headline", max_chars=90,
+                      placeholder="e.g. Linus Torvalds: most tech \"innovation\" is just hype",
+                      help="Burned into a box at the top of the clip, the hook viewers read first. Leave empty "
+                           "for none.")
+
+        def use_post_title():
+            st.session_state[f"{p}headline"] = st.session_state[f"{p}title"]
+        h2.button("Use title", width="stretch", on_click=use_post_title, help="Copy the post title above")
+        st.text_input("Credit line", key=f"{p}credit", max_chars=160,
+                      placeholder="e.g. Source: \"Talk name\", Channel, CC BY 4.0",
+                      help="Small text at the bottom. Creative Commons (CC BY) videos require a credit.")
 
     spec = _spec_from_widgets(p, fixes)
 
