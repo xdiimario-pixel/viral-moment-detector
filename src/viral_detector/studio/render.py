@@ -98,7 +98,7 @@ class StudioRenderer:
             if preview:
                 out = wide_out.with_name(wide_out.stem + ".preview.mp4")
                 vertical = self.cutter.make_vertical(tmp, out=out, aspect=f.aspect, mode=f.mode, x=f.x,
-                                                     preset="ultrafast", crf=30)
+                                                     preset="ultrafast", crf=30, out_width=0)   # stay 480p
                 if vertical is None:
                     shutil.copyfile(tmp, out)
                 if self._needs_burn(spec, segments):

@@ -7,7 +7,10 @@ from viral_detector.clipping.reframe import (
     crop_size,
     crop_x_expression,
     evaluate_expression_at,
+    fit_filter,
+    output_size,
     plan_crop_path,
+    scaled,
 )
 
 SRC_W, CROP_W = 1920, 606   # 1080p source, 9:16 crop
@@ -19,6 +22,23 @@ def test_crop_sizes_are_even_and_fit():
     assert crop_size(1920, 1080, "1:1") == (1080, 1080)
     assert crop_size(1080, 1920, "9:16") == (1080, 1920)     # already vertical: unchanged
     assert crop_size(720, 1280, "1:1") == (720, 720)
+
+
+def test_vertical_output_is_a_standard_size():
+    # A 720p source crops to 404x720; platforms want 1080x1920
+    assert output_size(404, 720, "9:16", 1080) == (1080, 1920)
+    assert output_size(606, 1080, "9:16", 1080) == (1080, 1920)
+    assert output_size(864, 1080, "4:5", 1080) == (1080, 1350)
+    assert output_size(720, 720, "1:1", 1080) == (1080, 1080)
+    assert output_size(404, 720, "9:16", 0) == (404, 720)       # 0 keeps the crop size
+
+
+def test_resize_is_appended_to_both_filter_kinds():
+    assert scaled("crop=w=404:h=720:x='10':y=0", (1080, 1920), complex_graph=False) == \
+        "crop=w=404:h=720:x='10':y=0,scale=1080:1920:flags=lanczos,setsar=1"
+    graph = scaled(fit_filter(404, 720), (1080, 1920), complex_graph=True)
+    assert graph.endswith("[vpre];[vpre]scale=1080:1920:flags=lanczos,setsar=1[v]")
+    assert graph.count("[v]") == 1          # still exactly one [v] output for -map
 
 
 def test_no_faces_gives_centre():

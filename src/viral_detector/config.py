@@ -193,6 +193,8 @@ class DetectionConfig:
     credit_line: str = ""              # small credit at the bottom of every clip, e.g. for CC-licensed sources
     vertical_export: bool = False
     vertical_aspect: str = "9:16"          # 9:16 (Shorts/Reels/TikTok), 4:5 or 1:1
+    vertical_output_width: int = 1080      # vertical clips are resized to this width at the exact aspect
+                                           # (1080x1920 for 9:16); 0 keeps the crop's own size
     vertical_tracking: bool = True         # follow the speaker's face instead of a centre crop
     vertical_fit_wide_shots: bool = True   # two-person wide shots show the whole frame over a blurred
                                            # fill instead of a crop that may hold the wrong person
@@ -322,6 +324,8 @@ class DetectionConfig:
             raise ValueError("tier fractions must be positive and sum to at most 1")
         if self.vertical_aspect not in ("9:16", "4:5", "1:1"):
             raise ValueError(f"vertical_aspect must be 9:16, 4:5 or 1:1, got {self.vertical_aspect!r}")
+        if not (self.vertical_output_width == 0 or 240 <= self.vertical_output_width <= 2160):
+            raise ValueError("vertical_output_width must be 0 (keep crop size) or between 240 and 2160")
         if self.timeline_step <= 0:
             raise ValueError("timeline_step must be > 0")
         if not (0 <= self.moment_percentile <= 100):

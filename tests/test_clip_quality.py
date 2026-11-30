@@ -250,6 +250,22 @@ def test_clip_does_not_end_on_an_unanswered_question():
     assert scoring.snap_to_sentences((0.0, 30.0), t2, 40.0, c)[1] == 30 + c.boundary_pad_sec
 
 
+def test_snap_does_not_trim_a_clip_below_the_minimum_length():
+    # Found in an end-to-end run: ensure_min_length grew an 8 s moment to 16 s, it then ended on a
+    # question, and trimming the question left an 8 s clip. Reach on to the answer instead.
+    c = cfg(min_clip_sec=15.0)
+    rows = [(0.0, 8.3, "Someone from GitHub said there are 50 million repositories."),
+            (9.5, 13.0, "And what advice do you give to GitHub projects?"),
+            (13.5, 16.0, "First of all, you're surprised about where Git has gone,"),
+            (16.2, 22.0, "and what advice would you give to projects on Git?"),
+            (22.5, 30.0, "So on the surprise part, I'm really surprised."),
+            (30.5, 37.0, "Git was meant to solve the problems we had in the kernel.")]
+    t = [{"start": s, "end": e, "text": x} for s, e, x in rows]
+    s, e = scoring.snap_to_sentences((0.0, 16.5), t, 180.0, c)
+    assert e - s >= c.min_clip_sec
+    assert e == 30.0 + c.boundary_pad_sec    # ends on the first statement of the answer
+
+
 # ----------------------------------------------------------------- titles: who said it
 def test_title_crediting_someone_who_is_only_addressed_is_caught():
     from viral_detector.llm.judge import misattributed_roles

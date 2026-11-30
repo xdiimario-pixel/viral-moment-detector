@@ -28,6 +28,26 @@ def crop_size(src_w: int, src_h: int, aspect: str) -> tuple[int, int]:
     return _even(src_w), _even(src_w / ratio)
 
 
+def output_size(crop_w: int, crop_h: int, aspect: str, width: int) -> tuple[int, int]:
+    """Final size of a vertical clip: `width` wide at the exact aspect (1080 -> 1080x1920 for 9:16),
+    or the crop's own size when `width` is 0. Platforms re-compress small uploads harder, so a crop of
+    a 720p source (404x720) looks better uploaded at 1080x1920."""
+    if width <= 0:
+        return crop_w, crop_h
+    return _even(width), _even(width / ASPECTS[aspect])
+
+
+def scaled(graph_or_filter: str, size: tuple[int, int], complex_graph: bool) -> str:
+    """Append a high-quality resize to a vertical filter. A filter_complex graph must end in [v]
+    and gets relabelled so the output is still [v]."""
+    w, h = size
+    scale = f"scale={w}:{h}:flags=lanczos,setsar=1"
+    if not complex_graph:
+        return f"{graph_or_filter},{scale}"
+    assert graph_or_filter.endswith("[v]"), "vertical filter graphs end in [v]"
+    return f"{graph_or_filter[:-3]}[vpre];[vpre]{scale}[v]"
+
+
 Box = tuple[float, float, float, float]   # x1, y1, x2, y2
 
 

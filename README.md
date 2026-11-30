@@ -17,7 +17,7 @@ $ viral-detector analyze podcast.mp4 --gpu --vertical --captions burn
 - **Multi-signal detection:** loudness spikes, motion (optical flow), scene cuts, facial emotion (DeepFace), objects (YOLOv8), the AI judge on the transcript (or keyword cues as a fallback), and in full mode silence and object detection.
 - **Timeline fusion:** every detector becomes a curve on a 0.5 s grid. Curves are weighted (per content profile), fused, and thresholded *relative to the video itself*, so separate highlights stay separate.
 - **Natural cut points:** Whisper word timestamps are regrouped into real sentences, so clips start and end on sentence boundaries. Long moments are split at pauses, never longer than your limit.
-- **Vertical clips that follow the speaker:** 9:16 (or 4:5 / 1:1) exports for TikTok, Reels and Shorts. YOLOv8-pose finds each person's head (it works in profile too), and a smoothed virtual camera ignores small movements, pans when the speaker drifts, and cuts instantly when the shot changes. Wide shots of two people far apart, where any crop would show the wrong person half the time, switch to the whole frame over a blurred fill, shot by shot.
+- **Vertical clips that follow the speaker:** 9:16 (or 4:5 / 1:1) exports for TikTok, Reels and Shorts. YOLOv8-pose finds each person's head (it works in profile too), and a smoothed virtual camera ignores small movements, pans when the speaker drifts, and cuts instantly when the shot changes. Wide shots of two people far apart, where any crop would show the wrong person half the time, switch to the whole frame over a blurred fill, shot by shot. Vertical clips come out at the platforms' standard size (1080x1920 for 9:16, 1080x1350 for 4:5, 1080x1080 for 1:1) whatever the source resolution; set `vertical_output_width` to 0 in a `--config` file to keep the crop's own size.
 - **Honest tiers:** a signal only counts as evidence if it stands out from the rest of the video (motion that's "on" all through a talk proves nothing), and when the AI judge ran, an A also needs it to rate the words 8/10 or more. A calm video yields B/C clips, or none, instead of always an "A".
 - **As many clips as the video deserves:** about one per 3.5 minutes of video (at least 3, up to your maximum), so a 25-minute talk gives ~7 strong clips instead of 20 padded with filler. `--fixed-count` (or the dashboard toggle) always makes the maximum.
 - **No filler clips:** the AI reads each candidate clip's own words and drops intros, thank-yous and moderator handoffs.
@@ -241,7 +241,7 @@ clips/
 
 ```bash
 pip install -e .[dev]
-pytest                 # 140 unit tests: scoring and tiers, clip check and comparison, sentence snapping, wide-shot layout, AI judge and titles (fake Ollama), captions, reframing, Studio specs and cuts, jobs and stages, review/ZIP, reports, config, CLI
+pytest                 # 143 unit tests: scoring and tiers, clip check and comparison, sentence snapping, wide-shot layout, AI judge and titles (fake Ollama), captions, reframing, Studio specs and cuts, jobs and stages, review/ZIP, reports, config, CLI
 ruff check src tests app
 ```
 

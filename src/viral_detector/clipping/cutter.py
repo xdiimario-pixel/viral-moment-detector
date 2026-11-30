@@ -22,7 +22,9 @@ from .reframe import (
     fit_segments,
     is_two_shot,
     mixed_filter,
+    output_size,
     plan_crop_path,
+    scaled,
 )
 
 logger = logging.getLogger(__name__)
@@ -386,12 +388,13 @@ class VideoCutter:
         return samples, two_shots
 
     def make_vertical(self, clip: Path, out: Path | None = None, aspect: str | None = None,
-                      mode: str | None = None, x: float = 0.5, preset: str = "veryfast", crf: int = 21
-                      ) -> Path | None:
+                      mode: str | None = None, x: float = 0.5, preset: str = "veryfast", crf: int = 21,
+                      out_width: int | None = None) -> Path | None:
         """Crop a clip to a vertical aspect (9:16 by default).
 
         mode "track" follows the speaker, "center" is a fixed centre crop, "manual" a fixed crop at
-        position `x` (0 = far left, 1 = far right). Defaults come from the config.
+        position `x` (0 = far left, 1 = far right). Defaults come from the config. The result is
+        resized to `out_width` (default config.vertical_output_width; 0 keeps the crop size).
         """
         info = probe_video(clip, self.config.ffprobe_path)
         if info.width <= 0 or info.height <= 0:
@@ -429,12 +432,16 @@ class VideoCutter:
         suffix = {"9:16": "vertical", "4:5": "portrait", "1:1": "square"}[aspect]
         out = out or clip.with_name(f"{clip.stem}_{suffix}.mp4")
         y = (info.height - ch) // 2
-        if mode == "fit":
-            video = ["-filter_complex", fit_filter(cw, ch), "-map", "[v]", "-map", "0:a?"]
-        elif wide:
-            video = ["-filter_complex", mixed_filter(cw, ch, x_expr, y, wide), "-map", "[v]", "-map", "0:a?"]
+        size = output_size(cw, ch, aspect, self.config.vertical_output_width if out_width is None else out_width)
+        resize = size != (cw, ch)
+        if mode == "fit" or wide:
+            graph = fit_filter(cw, ch) if mode == "fit" else mixed_filter(cw, ch, x_expr, y, wide)
+            if resize:
+                graph = scaled(graph, size, complex_graph=True)
+            video = ["-filter_complex", graph, "-map", "[v]", "-map", "0:a?"]
         else:
-            video = ["-vf", f"crop=w={cw}:h={ch}:x='{x_expr}':y={y}"]
+            crop = f"crop=w={cw}:h={ch}:x='{x_expr}':y={y}"
+            video = ["-vf", scaled(crop, size, complex_graph=False) if resize else crop]
         cmd = self._ffmpeg + ["-i", str(clip), *video, "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
                               "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", str(out)]
         r = _run(cmd, timeout=600)
