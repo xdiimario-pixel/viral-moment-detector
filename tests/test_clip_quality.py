@@ -264,6 +264,31 @@ def test_snap_does_not_trim_a_clip_below_the_minimum_length():
     s, e = scoring.snap_to_sentences((0.0, 16.5), t, 180.0, c)
     assert e - s >= c.min_clip_sec
     assert e == 30.0 + c.boundary_pad_sec    # ends on the first statement of the answer
+    # ...but not across a long pause into a new segment: keep the short clip instead
+    t[4]["start"], t[4]["end"] = 40.0, 47.0
+    t[5]["start"], t[5]["end"] = 47.5, 52.0
+    assert scoring.snap_to_sentences((0.0, 16.5), t, 180.0, c)[1] == 8.3 + c.boundary_pad_sec
+
+
+def test_role_check_matches_whole_words_only():
+    from viral_detector.llm.judge import misattributed_roles
+    text = "It was a ghost town. Nobody judged them for the judgement call. Representatives voted."
+    assert misattributed_roles("The ghost town nobody talks about", text) == []          # not "host"
+    assert misattributed_roles("A judgement call that paid off", text) == []             # not "judge"
+    assert misattributed_roles("Representatives finally voted", text) == []             # plural is the same word
+    assert misattributed_roles("Senator, meet the host", "Senator, hi. Host, welcome.") == ["Senator", "Host"]
+
+
+def test_shorten_title_keeps_apostrophes_and_closed_quotes():
+    from viral_detector.llm.judge import shorten_title
+    long_title = "Why Linus Torvalds thinks most of today's tech innovation is pure hype and nonsense"
+    short = shorten_title(long_title)
+    assert len(short) <= 70 and "today's" in short and not short.endswith("today")
+    quoted = "Linus Torvalds: “most innovation is hype” and why it matters for every open source project"
+    assert "“most innovation is hype”" in shorten_title(quoted)
+    # a quote the cut leaves open is still dropped
+    assert shorten_title("The founder said 'we will never sell this company to anyone at any price, ever' today") \
+        == "The founder said"
 
 
 # ----------------------------------------------------------------- titles: who said it
@@ -349,6 +374,17 @@ def test_trim_that_throws_away_most_of_the_clip_is_refused():
     m = ViralMoment(20.0, 60.0, 40.0, combined_score=50, tier=ViralityTier.TIER_B)
     _analyzer()._trim_clips(FakeTrimJudge({0: (1, 2)}), [m], t)   # jumps to sentences before the clip
     assert (m.start_time, m.end_time) == (20.0, 60.0)
+
+
+def test_trim_that_runs_into_another_clip_is_refused():
+    from viral_detector.config import ViralityTier
+    from viral_detector.models import ViralMoment
+    t = [{"start": k * 10.0, "end": k * 10.0 + 9.5, "text": f"Sentence {k}."} for k in range(8)]
+    first = ViralMoment(0.0, 19.5, 19.5, combined_score=60, tier=ViralityTier.TIER_A)
+    second = ViralMoment(30.0, 59.5, 29.5, combined_score=50, tier=ViralityTier.TIER_B)
+    # the AI wants the second clip to start at sentence 1 (10 s), inside the first clip
+    _analyzer()._trim_clips(FakeTrimJudge({1: (1, 5)}), [first, second], t)
+    assert (second.start_time, second.end_time) == (30.0, 59.5)
 
 
 def test_long_titles_are_cut_at_a_word_and_never_leave_a_quote_open():

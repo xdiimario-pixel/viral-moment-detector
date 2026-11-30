@@ -205,8 +205,8 @@ class VideoCutter:
             if vertical:
                 m.vertical_path = str(vertical)
                 created.append(vertical)
-        if self.config.add_captions and transcript:
-            self._captions(m, out, transcript, start, end)
+        if (self.config.add_captions and transcript) or self.config.burn_title or self.config.credit_line:
+            self._captions(m, out, transcript or [], start, end)
         self._write_metadata(m, video.stem, out, start, end)
         return created
 
@@ -235,25 +235,30 @@ class VideoCutter:
             "method_scores": {k: round(v, 2) for k, v in m.method_scores.items()},
             "explanations": m.explanations, "ai_reason": m.ai_reason,
             "title": m.ai_title, "hashtags": m.ai_hashtags,
+            # what is burned into the video, so the Studio keeps it when the clip is re-rendered
+            "overlay": {"headline": (m.ai_title or "") if self.config.burn_title else "",
+                        "credit": self.config.credit_line},
             "created": datetime.now().isoformat(timespec="seconds"),
         }
         out.with_suffix(".json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
     # ------------------------------------------------------------- captions
     def _captions(self, m: ViralMoment, clip: Path, transcript: list[dict], start: float, end: float) -> None:
-        """Always write an .srt (platforms accept it as an upload); with burn mode, also burn styled
-        word-highlight captions into the wide and vertical clips, each sized for its own frame."""
-        segments = [s for s in transcript if s["end"] > start and s["start"] < end]
-        if not segments:
-            return
-        srt = clip.with_suffix(".srt")
-        srt.write_text(generate_srt(segments, start, end), encoding="utf-8")
-        m.srt_path = str(srt)
+        """With captions on, write an .srt (platforms accept it as an upload) and, in burn mode, burn styled
+        word-highlight captions into the wide and vertical clips, each sized for its own frame. The title and
+        credit overlays are burned whenever they are set, even with captions off or no speech in the clip."""
+        captions = self.config.add_captions
+        segments = [s for s in transcript if s["end"] > start and s["start"] < end] if captions else []
+        if segments:
+            srt = clip.with_suffix(".srt")
+            srt.write_text(generate_srt(segments, start, end), encoding="utf-8")
+            m.srt_path = str(srt)
         headline = m.ai_title if self.config.burn_title else None
         credit = self.config.credit_line or None
-        if self.config.caption_export_srt and not (headline or credit):
+        burn_words = bool(segments) and not self.config.caption_export_srt
+        if not (burn_words or headline or credit):
             return
-        mode = "off" if self.config.caption_export_srt else "styled"   # .srt only: burn just the overlays
+        mode = "styled" if burn_words else "off"   # no burned captions: just the overlays
         for target in filter(None, [clip, Path(m.vertical_path) if m.vertical_path else None]):
             info = probe_video(target, self.config.ffprobe_path)
             if info.width and info.height:

@@ -228,9 +228,10 @@ def misattributed_roles(title: str, text: str) -> list[str]:
     out = []
     lower_text = text.lower()
     for role in ROLE_WORDS:
-        if role not in title.lower():
+        word = rf"\b{role}s?\b"   # whole words only ("ghost" is not "host"), plurals included
+        if not re.search(word, title.lower()):
             continue
-        uses = [m.end() for m in re.finditer(rf"\b{role}\b", lower_text)]
+        uses = [m.end() for m in re.finditer(word, lower_text)]
         addressed = [e for e in uses if lower_text[e:e + 1] in (",", ".", "?", "!")]
         if not uses or len(addressed) == len(uses):
             out.append(role.capitalize())
@@ -309,10 +310,22 @@ def shorten_title(title: str, limit: int = 70) -> str:
     if len(title) <= limit:
         return title
     cut = title[:limit].rsplit(" ", 1)[0].rstrip(" ,;:-")
-    for q in ("'", '"', "“"):
-        if cut.count(q) % 2:
-            cut = cut[:cut.rfind(q)].rstrip(" ,;:-")
+    while (pos := _unclosed_quote(cut)) >= 0:
+        cut = cut[:pos].rstrip(" ,;:-")
     return cut or title[:limit]
+
+
+def _unclosed_quote(s: str) -> int:
+    """Index of a quotation that opens but doesn't close in `s`, or -1. Apostrophes inside words
+    (today's, don't) aren't quotes, and curly quotes pair as an opening and a closing character."""
+    if s.count("“") > s.count("”"):
+        return s.rfind("“")
+    if s.count('"') % 2:
+        return s.rfind('"')
+    opens = [i for i, c in enumerate(s) if c in "'‘" and (i == 0 or s[i - 1].isspace())]
+    closes = [i for i, c in enumerate(s) if c in "'’" and i > 0 and not s[i - 1].isspace()
+              and (i == len(s) - 1 or not s[i + 1].isalnum())]
+    return opens[-1] if len(opens) > len(closes) else -1
 
 
 def parse_copy(data: dict, expected_ids: set[int], max_tags: int = 5) -> dict[int, ClipCopy]:

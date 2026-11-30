@@ -220,7 +220,10 @@ class MomentAnalyzer:
             start = max(0.0, transcript[lo + first - 1]["start"] - pad)
             end = transcript[lo + last - 1]["end"] + pad
             kept = min(end, m.end_time) - max(start, m.start_time)
-            if 8.0 <= end - start <= self.config.max_clip_duration and kept >= 0.5 * (m.end_time - m.start_time):
+            # a trim that runs into another clip would give the user the same sentences twice
+            overlaps = any(start < o.end_time and end > o.start_time for j, o in enumerate(moments) if j != i)
+            if (8.0 <= end - start <= self.config.max_clip_duration and kept >= 0.5 * (m.end_time - m.start_time)
+                    and not overlaps):
                 if abs(start - m.start_time) > 0.5 or abs(end - m.end_time) > 0.5:
                     changed += 1
                 m.start_time, m.end_time, m.duration = start, end, end - start

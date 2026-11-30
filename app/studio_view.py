@@ -219,8 +219,11 @@ def render_studio(result, report_path: Path, build_config: Callable[[], Detectio
         with st.expander("Clip as it will play", expanded=False):
             st.markdown(_transcript_html(window, preview_spec), unsafe_allow_html=True)
         a, b, c = st.columns([2, 2, 3], vertical_alignment="bottom")
-        a.number_input("Start (s)", min_value=0.0, step=0.1, key=f"{p}start", format="%.2f")
-        b.number_input("End (s)", min_value=0.5, step=0.1, key=f"{p}end", format="%.2f")
+        def typed_bound():   # a typed start/end clears the word pick, so picking that word again snaps back
+            st.session_state[f"{p}pick_bound"] = None
+            st.session_state[f"{p}pick_bound_applied"] = None
+        a.number_input("Start (s)", min_value=0.0, step=0.1, key=f"{p}start", format="%.2f", on_change=typed_bound)
+        b.number_input("End (s)", min_value=0.5, step=0.1, key=f"{p}end", format="%.2f", on_change=typed_bound)
         removed_total = sum(e - s for s, e in preview_spec.normalized_removed())
         c.caption(f"{_fmt(preview_spec.start)} → {_fmt(preview_spec.end)} · **{preview_spec.duration:.1f}s**"
                   + (f" · {len(preview_spec.normalized_removed())} cut(s), −{removed_total:.1f}s"

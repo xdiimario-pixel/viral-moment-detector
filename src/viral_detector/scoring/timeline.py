@@ -398,13 +398,15 @@ def snap_to_sentences(span: Span, transcript: Transcript, duration: float, confi
         if statements:
             e = statements[0]
     # Trimming must not undo ensure_min_length: if the clip is now too short, reach forward by whole
-    # sentences to the next statement (e.g. the answer to the question just trimmed), within max length.
+    # sentences to the next statement (e.g. the answer to the question just trimmed), within max length,
+    # but not across a long pause (applause, a scene change, a new segment).
     def padded_len(k):   # clip length as cut, padding included (the same measure ensure_min_length uses)
         return seg_end(k) - seg_start(si) + 2 * config.boundary_pad_sec
 
     if padded_len(e) < config.min_clip_sec:
         k = e
         while (k + 1 < len(transcript) and seg_end(k + 1) - seg_start(si) <= max_len
+               and seg_start(k + 1) - seg_end(k) <= 3 * gap_max
                and (padded_len(k) < config.min_clip_sec
                     or not _ends_sentence(transcript[k]["text"]) or transcript[k]["text"].strip().endswith("?"))):
             k += 1

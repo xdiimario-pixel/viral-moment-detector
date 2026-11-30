@@ -1,6 +1,7 @@
 """Glue between the Studio UI, specs, the renderer and the saved analysis report."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from ..config import DetectionConfig, ViralityTier
@@ -8,16 +9,28 @@ from ..models import ViralMoment
 from .spec import ClipSpec, SpecStore
 
 
+def burned_overlay(clip_path: Path) -> tuple[str, str]:
+    """(headline, credit) burned into a clip when it was cut, from its .json metadata ("" if none)."""
+    try:
+        meta = json.loads(Path(clip_path).with_suffix(".json").read_text(encoding="utf-8"))
+        overlay = meta.get("overlay") or {}
+        return str(overlay.get("headline") or ""), str(overlay.get("credit") or "")
+    except (OSError, ValueError, AttributeError):
+        return "", ""
+
+
 def spec_for(moment: ViralMoment, aspect: str = "9:16", tracking: bool = True) -> ClipSpec:
     """The clip's current spec; on first open, build one from what the AI produced and save it as
-    the original (so "reset to AI" always works)."""
+    the original (so "reset to AI" always works). A title or credit burned into the clip is kept."""
     store = SpecStore(Path(moment.clip_path))
     if store.current:
         return store.current
+    headline, credit = burned_overlay(Path(moment.clip_path))
     spec = ClipSpec(
         start=moment.clip_start if moment.clip_start is not None else moment.start_time,
         end=moment.clip_end if moment.clip_end is not None else moment.end_time,
         title=moment.ai_title or "", hashtags=list(moment.ai_hashtags or []),
+        headline=headline, credit=credit,
     )
     spec.framing.aspect = aspect
     spec.framing.mode = "track" if tracking else "center"
